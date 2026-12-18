@@ -396,25 +396,28 @@ export function buildArrangement(
       const s = span / 0.41;
       const t = run / reach;
       const edge = Math.max(0, (t - 0.59) / 0.41);
-      const flank = Math.max(0, (abs(s) - 0.29) / 0.71);
-
-      // Twist the cup along the midrib. The sign of turn picks the raised
-      // shoulder, while a negative cup rests upside down on its margins.
-      const fold =
-        Math.sign(cup) * abs(turn) * flank ** 2 * (s * turn > 0 ? 1 : 0.18);
-      const twist = turn * s * (t - 0.43);
+      // A detached petal relaxes across the midrib. Let one shoulder keep
+      // its curl, but let the same edge sag again toward the free end.
+      const flank = Math.max(0, Math.sign(turn) * s - 0.08);
+      const shoulder = 0.48 + 0.17 * sin(index);
+      const fold = abs(turn) * flank ** 2 * Math.exp(-12 * (t - shoulder) ** 2);
+      const twist = 0.58 * turn * s * (t - 0.43);
+      // A loose diagonal pleat breaks up the silhouette of the overturned
+      // petal as well as the highlight along the face-up ones.
+      const pleat = sin(5 * s + 3 * t + index);
       const ripple =
         0.018 * sin(7 * s + index + 3 * t) +
         0.009 * sin(14 * s - 2 * t) +
         0.004 * cos(29 * u);
       const height =
-        cup * (s * s + 1.8 * (t - 0.43) ** 2) +
+        cup * (s * s + 0.9 * (t - 0.43) ** 2) +
         fold +
         twist +
-        lip * edge ** 2 +
+        lip * edge ** 2 * (0.7 + 0.3 * pleat) +
+        0.032 * pleat * sin(PI * t) +
         ripple * v * v +
         0.023 * sin(index + 4 * t) * s +
-        0.085 * Math.max(0, 1 - 3 * t) ** 2;
+        0.042 * Math.max(0, 1 - 3 * t) ** 2;
       const side = span * 1.12 - 0.34 * abs(fold) * Math.sign(s);
       const long = along - 0.4 * abs(lip) * edge ** 3;
 
@@ -442,10 +445,10 @@ export function buildArrangement(
     });
   }
 
-  fallen(7, -1.87, 0.03, -2.68, 1.13, 0.16, -0.18, 0.14);
-  fallen(10, -1.06, 1.05, -1.94, 1.21, 0.22, 0.21, 0.06);
-  fallen(9, -0.05, 2.14, 2.52, 1.16, -0.16, 0.065, -0.075);
-  fallen(1, 2.12, -0.02, -2.17, 0.985, 0.17, -0.125, 0.12);
+  fallen(7, -1.87, 0.03, -2.68, 1.13, 0.044, -0.16, 0.098);
+  fallen(10, -1.06, 1.05, -1.94, 1.21, 0.062, 0.22, 0.031);
+  fallen(9, -0.05, 2.14, 2.52, 1.16, -0.069, 0.09, -0.036);
+  fallen(1, 2.12, -0.02, -2.17, 0.985, 0.055, -0.13, 0.086);
 
   // Keep the reference veins in local petal coordinates on each copy.
   coords.set(0, count / stride);

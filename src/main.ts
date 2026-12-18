@@ -279,6 +279,10 @@ async function renderScene(device: GPUDevice, wide?: WideBVH) {
       ? 0
       : Math.min(1, Math.max(0, (initialPitch - pitch) / 0.53));
     const overhead = t * t * (3 - 2 * t);
+    // Fit the circular rim as it comes into view from above. The vertical
+    // allowance includes the camera's upward shift away from the toolbar.
+    const topView = Math.max(0, (-Math.sin(pitch) - 0.8) / 0.2);
+    const fitTable = topView * topView * (3 - 2 * topView);
 
     device.queue.writeBuffer(
       frame.buffer,
@@ -346,7 +350,10 @@ async function renderScene(device: GPUDevice, wide?: WideBVH) {
           height,
           closeup
             ? Math.min(width, height) * 0.397 * zoom
-            : Math.min(width / 6.82, usableHeight / (8.38 + 0.45 * overhead)),
+            : Math.min(
+                width / (6.82 + 2.28 * fitTable),
+                usableHeight / (8.38 + 0.45 * overhead + 1.12 * fitTable),
+              ),
           sample,
         ]),
       );

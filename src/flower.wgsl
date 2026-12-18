@@ -498,6 +498,57 @@ fn tabletop(pos: vec3f) -> vec3f {
   return nearShade * contact * (oak * diffuse + polish);
 }
 
+// The front root of the cylinder gives the visible wood below the disk.
+// Vertical rays are parallel to the sides and can only hit the top.
+fn woodSide(o: vec3f, d: vec3f, radius: f32, top: f32, height: f32) -> vec4f {
+  let a = dot(d.xz, d.xz);
+  let b = dot(o.xz, d.xz);
+  let det = b * b - a * (dot(o.xz, o.xz) - radius * radius);
+  if (det <= 0. || a < .000001) {
+    return vec4f(0.);
+  }
+  let t = (-b - sqrt(det)) / a;
+  let p = o + t * d;
+  let depth = top - p.y;
+  if (t < 0. || depth < 0. || depth > height) {
+    return vec4f(0.);
+  }
+
+  let normal = p.xz / radius;
+  let grain = .8 + .25 * noise(vec2f(p.x * 2. + p.z, depth * 55.));
+  let light = .065 + .23 * max(0., -normal.x + .23 * normal.y);
+  let bevel = .15 * exp(-depth * 52.) + .038 * exp((depth - height) * 62.);
+  let oak = vec3f(.43, .244, .123) * grain * daylight();
+  return vec4f(oak * (light + bevel), 1.);
+}
+
+// Keep the disk fixed in world space. This leaves over one unit of wood
+// beyond the furthest petal and clips the shadows and caustics at the rim.
+fn roundTable(o: vec3f, d: vec3f, wall: vec3f, backdropY: f32) -> vec3f {
+  let center = vec3f(.36, -4.55, 0.);
+  let radius = 4.18;
+  let local = o - center;
+  if (d.y < -.00001 && local.y >= 0.) {
+    let p = o - d * (local.y / d.y);
+    let r = length(p.xz - center.xz);
+    if (r <= radius) {
+      return tabletop(p) * (1. - .17 * smoothstep(radius - .035, radius, r));
+    }
+  }
+  let rim = woodSide(local, d, radius, 0., .24);
+  if (rim.a > 0.) {
+    return rim.rgb;
+  }
+  let pedestal = woodSide(local, d, .66, -.24, 7.);
+  if (pedestal.a > 0.) {
+    return pedestal.rgb * .46;
+  }
+
+  let floorLight = .56 + .44 * smoothstep(-2., 6., -local.x);
+  let floorColor = daylight() * vec3f(.054, .048, .041) * floorLight;
+  return mix(floorColor, wall, smoothstep(-9., -6.5, backdropY));
+}
+
 // Reference relief is sampled only on reliably visible tissue. In the
 // occluded shoulders use the uninterrupted fan above the source flower centre.
 fn petalRelief(xy: vec2f, m: vec3f, confidence: f32) -> f32 {
@@ -573,14 +624,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
 
         let wall =
           roomWall(vec2f(dot(farPoint.xz, vec2f(tilt.y, -tilt.x)), farPoint.y));
-        let horizon =
-          smoothstep(-4.66, -4.44, farPoint.y + 4.2 * (-tilt.z - .16));
-        if (horizon >= 1.) {
-          return result + weight * wall;
-        }
-        let t = (-4.55 - o.y) / min(d.y, -.00001);
-        return
-          result + weight * mix(tabletop(o + max(t, 0.) * d), wall, horizon);
+        return result + weight * roundTable(o, d, wall, farPoint.y);
       }
 
       let bounceLight =
