@@ -28,6 +28,12 @@ The 4× view below shows the pink material. The shader blends a stronger blush n
 
 The sun button toggles **Extra daylight**, enabled by default. It scales the broad window light and room reflections by 1.68. The direct sun stays at the same intensity, so shadowed petals brighten while the bright patterns cast through the vase retain their original intensity. The renderer can reuse the cached caustics when the light setting changes.
 
+The rain button animates the light cast through a wet window. [rain.wgsl](src/rain.wgsl) adapts the moving drops and trails from [raindrop](https://github.com/jeantimex/raindrop). Each sunlit sample projects onto the tabletop along the sun direction. A second accumulation plane stores the direct sunlight in each colour channel. The two alpha channels store the projected coordinates weighted by direct radiance.
+
+Once the camera settles, the display pass attenuates sunlit surfaces, focused sunlight and the visible window reflection on illuminated glass. At the vase, a visibility ray checks for stems and leaves between the glass and the sun. Where reflection and transmission overlap, the stronger contribution sets the projection. The rain shadows travel from right to left along the camera's horizontal axis. Ambient light remains visible under each shadow. Dragging pauses the animation. Dry views and interaction previews skip the extra 16 bytes per pixel.
+
+![Rain shadows crossing the sunlit oak, glass vase and fallen petals](docs/rain.jpg)
+
 ## GPU pipeline
 
 1. **Traversal.** [bvh.ts](src/bvh.ts) packs a bounding volume hierarchy in depth-first order. Leaves hold up to three triangles. On depth splits, the builder visits the higher-Z child first so the default camera can find nearby petals early and prune more distant boxes. Each interior node stores the index immediately after its subtree. A ray that misses the box jumps to that index without a traversal stack.

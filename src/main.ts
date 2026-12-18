@@ -3,6 +3,7 @@ import { appearance } from "./views";
 import fitURL from "./fit.json?url";
 import binary from "./binary.wgsl?raw";
 import code from "./flower.wgsl?raw";
+import rainShader from "./rain.wgsl?raw";
 import { model } from "./model";
 import { buildBVH } from "./bvh";
 
@@ -51,7 +52,7 @@ async function renderScene(device: GPUDevice, wide?: WideBVH) {
   // Both backends implement intersect() and fetchFace(). The camera,
   // materials, lighting and sampling sequence are shared by both paths.
   const module = device.createShaderModule({
-    code: (wide?.shader ?? binary) + "\n" + code,
+    code: (wide?.shader ?? binary) + "\n" + code + "\n" + rainShader,
   });
 
   // Start pipeline compilation before requesting the texture maps. The three
@@ -232,6 +233,20 @@ async function renderScene(device: GPUDevice, wide?: WideBVH) {
   // Each render owns its accumulation buffer. Only the newest generation
   // submits more samples or announces completion to the screenshot tests.
   let generation = 0;
+  const rain = document.querySelector<HTMLButtonElement>("#rain")!;
+  let raining = false;
+  let seconds = 0;
+  const clock = {
+    buffer: device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    }),
+  };
+  rain.onclick = () => {
+    raining = !raining;
+    rain.setAttribute("aria-pressed", String(raining));
+    redraw();
+  };
 
   async function render() {
     const id = ++generation;
@@ -254,6 +269,8 @@ async function renderScene(device: GPUDevice, wide?: WideBVH) {
       height = (canvas.height = Math.max(1, Math.round(innerHeight * scale)));
 
     const closeup = isCloseup();
+    const animate = raining && !drag && !adjusting;
+    device.queue.writeBuffer(clock.buffer, 0, new Float32Array([0, 0]));
     const settings = appearance();
 
     device.queue.writeBuffer(petals.buffer, 0, new Float32Array(settings));
@@ -287,7 +304,12 @@ async function renderScene(device: GPUDevice, wide?: WideBVH) {
     device.queue.writeBuffer(
       frame.buffer,
       0,
-      new Float32Array([closeup ? 0 : 0.46, closeup ? 0 : -1.89, overhead, 0]),
+      new Float32Array([
+        closeup ? 0 : 0.46,
+        closeup ? 0 : -1.89,
+        overhead,
+        Number(animate),
+      ]),
     );
 
     device.queue.writeBuffer(
@@ -303,7 +325,9 @@ async function renderScene(device: GPUDevice, wide?: WideBVH) {
 
     const sum = {
       buffer: device.createBuffer({
-        size: width * height * 16,
+        // Keep a second plane for sun visibility only during steady rain.
+        // Sharing the buffer also fits the storage binding limit on wide BVHs.
+        size: width * height * (animate ? 32 : 16),
         usage: GPUBufferUsage.STORAGE,
       }),
     };
@@ -333,8 +357,25 @@ async function renderScene(device: GPUDevice, wide?: WideBVH) {
       entries: [
         { binding: 0, resource: camera },
         { binding: 7, resource: sum },
+        { binding: 21, resource: clock },
       ],
     });
+
+    function presentImage(enc: GPUCommandEncoder) {
+      const finish = enc.beginRenderPass({
+        colorAttachments: [
+          {
+            view: ctx.getCurrentTexture().createView(),
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      finish.setPipeline(display);
+      finish.setBindGroup(0, show);
+      finish.draw(3);
+      finish.end();
+    }
 
     const zoom = document.body.classList.contains("macro") ? 4 : 1;
     for (
@@ -367,21 +408,7 @@ async function renderScene(device: GPUDevice, wide?: WideBVH) {
 
       // Present early samples immediately, then amortize the full-screen pass.
       const present = sample < 8 || (sample + 1) % 4 === 0;
-      if (present) {
-        const finish = enc.beginRenderPass({
-          colorAttachments: [
-            {
-              view: ctx.getCurrentTexture().createView(),
-              loadOp: "clear",
-              storeOp: "store",
-            },
-          ],
-        });
-        finish.setPipeline(display);
-        finish.setBindGroup(0, show);
-        finish.draw(3);
-        finish.end();
-      }
+      if (present) presentImage(enc);
 
       device.queue.submit([enc.finish()]);
       if (!present) continue;
@@ -393,6 +420,20 @@ async function renderScene(device: GPUDevice, wide?: WideBVH) {
       if (id === generation) canvas.dataset.samples = String(sample + 1);
     }
 
+    // Only the display pass runs once the 192 camera samples have settled.
+    // Pause the clock while dragging, resizing or switching tabs.
+    let previous = performance.now();
+    while (animate && id === generation && !drag) {
+      const now = await new Promise<number>(requestAnimationFrame);
+      if (id !== generation || drag) break;
+      seconds += Math.max(0, Math.min(now - previous, 50)) / 1000;
+      previous = now;
+      device.queue.writeBuffer(clock.buffer, 0, new Float32Array([seconds, 1]));
+      const enc = device.createCommandEncoder();
+      presentImage(enc);
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+    }
     sum.buffer.destroy();
   }
 

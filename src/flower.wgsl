@@ -238,7 +238,7 @@ fn windowSample() -> vec3f {
   return windowCenter + vec3f(0., yz);
 }
 
-fn windowReflection(o: vec3f, d: vec3f) -> vec3f {
+fn reflectedPane(o: vec3f, d: vec3f) -> vec3f {
   let t = (windowCenter.x - o.x) / min(-.0001, d.x);
   let uv = (o.yz + t * d.yz - windowCenter.yz) / windowHalf;
   let pane = 1. - smoothstep(.975, 1.03, max(abs(uv.x), abs(uv.y)));
@@ -249,16 +249,21 @@ fn windowReflection(o: vec3f, d: vec3f) -> vec3f {
       abs(uv.y),
     ));
   let rail = smoothstep(.012, .034, abs(uv.y - .23));
+  return
+    daylight()
+      * (vec3f(3.3, 3.48, 3.71) * pane + 1.38 * sheer)
+      * rail
+      * smoothstep(.02, .2, -d.x);
+}
+
+fn windowReflection(o: vec3f, d: vec3f) -> vec3f {
   let room =
     mix(
       vec3f(.079, .046, .025),
       vec3f(.22, .207, .18),
       smoothstep(-.46, .66, d.y),
     );
-  return
-    daylight() * (room + (vec3f(3.3, 3.48, 3.71) * pane + 1.38 * sheer)
-      * rail
-      * smoothstep(.02, .2, -d.x));
+  return daylight() * room + reflectedPane(o, d);
 }
 
 // A softly focused plaster wall, with daylight diffused by a linen curtain.
@@ -495,6 +500,10 @@ fn tabletop(pos: vec3f) -> vec3f {
     }
   }
 
+  if (frame.w > 0.) {
+    let beam = select(vec3f(0.), light * l.y * lit, direct);
+    recordSun(pos, nearShade * contact * oak * (beam + focused));
+  }
   return nearShade * contact * (oak * diffuse + polish);
 }
 
@@ -617,6 +626,9 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
     if (hit.distance >= 10.) {
       if (bounce == 0) {
         if (reflected) {
+          if (frame.w > 0.) {
+            paneReflection += weight * reflectedPane(o, d);
+          }
           return result + weight * windowReflection(o, d);
         }
         let farPoint =
@@ -624,7 +636,9 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
 
         let wall =
           roomWall(vec2f(dot(farPoint.xz, vec2f(tilt.y, -tilt.x)), farPoint.y));
-        return result + weight * roundTable(o, d, wall, farPoint.y);
+        let background = roundTable(o, d, wall, farPoint.y);
+        projectedSun *= weight;
+        return result + weight * background;
       }
 
       let bounceLight =
@@ -654,6 +668,9 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
     let leaf = m.z >= 2. && m.z < 3.;
 
     if (m.z > 10.5) {
+      if (step == 0 && frame.w > 0.) {
+        glassSurface = pos;
+      }
       // Interfaces: outer glass/air, submerged glass/water, water/air.
       let next = nextMedium(m.z, dot(smoothN, d) < 0.);
       let ratio = medium / next;
@@ -669,6 +686,9 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
 
       if (step == 0 && dot(through, through) > .1) {
         // Resolve the front pane deterministically to avoid sparse bright noise.
+        if (frame.w > 0.) {
+          paneReflection = weight * fresnel * reflectedPane(pos, reflect(d, n));
+        }
         result += weight * fresnel * windowReflection(pos, reflect(d, n));
         weight *= 1. - fresnel;
         d = through;
@@ -901,6 +921,16 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
 
         // Roll off intense window reflections without changing their hue.
         let peak = max(specular.r, max(specular.g, specular.b));
+        if (step == 0 && frame.w > 0.) {
+          glassSurface = pos;
+          let pane =
+            front * reflectedPane(pos, reflectedDir) + (1. - front)
+              * back
+              * glass
+              * glass
+              * reflectedPane(pos, second);
+          paneReflection = weight * pane / (1. + 1.48 * max(0., peak - .15));
+        }
         result += weight * specular / (1. + 1.48 * max(0., peak - .15));
 
         if (tir) {
@@ -994,10 +1024,13 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
       wax +=
         sun * reflectance * vec3f(1., .92, .74) * pow(nh, 55.) * light * 2.;
     }
-    result +=
-      weight * (ambient * daylight()
-        + wax
-        + sun * light * (scatter + select(sheen, 0., leaf)));
+    let litSurface = sun * light * (scatter + select(sheen, 0., leaf));
+    // The diffuse counter was incremented before sampling the lights.
+    // Include the first visible petal or leaf, never an indirect bounce.
+    if (direct && bounce == 1 && frame.w > 0.) {
+      recordSun(pos, weight * litSurface);
+    }
+    result += weight * (ambient * daylight() + wax + litSurface);
 
     // Cosine-weighted diffuse continuation, including pink interreflection.
     let r = disk();
@@ -1042,15 +1075,19 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
     vec3f(p - vec2f(0., .53 * frame.z) + aperture * (distance - .22), distance);
   let pivot = vec3f(frame.xy, .0);
   let sample =
-    vec4f(
-      radiance(pivot + rotate(o), rotate(normalize(vec3f(-aperture, -1.)))),
-      1.,
-    );
+    radiance(pivot + rotate(o), rotate(normalize(vec3f(-aperture, -1.))));
+  if (frame.w > 0. && any(paneReflection > vec3f(.001))) {
+    recordGlassLight();
+  }
 
-  // One invocation owns this pixel for the entire dispatch. Successive dispatches
-  // run in order, so a plain addition is sufficient. The fourth component counts
-  // samples, including the early preview frames.
-  accumulation[index] += sample;
+  // Every pixel gets cam.w + 1 samples. Use the spare alpha channels
+  // to average pane coordinates with direct radiance as the weight.
+  let coord = paneUV * luminance(projectedSun);
+  accumulation[index] += vec4f(sample, coord.x);
+  if (frame.w > 0. && any(projectedSun > vec3f(0.))) {
+    let address = index + u32(cam.x * cam.y);
+    accumulation[address] += vec4f(projectedSun, coord.y);
+  }
 }
 
 // Gather only bright linear radiance for a faint lens glow. Rotate the
@@ -1064,7 +1101,7 @@ fn glow(pixel: vec2f) -> vec3f {
     let radius = (f32(i) + .5) * .00165 * min(cam.x, cam.y);
     let at = vec2u(clamp(pixel + radius * axis, vec2f(0.), cam.xy - 1.));
     let tap = image[at.y * u32(cam.x) + at.x];
-    let color = min(tap.rgb / max(1., tap.a), vec3f(3.));
+    let color = min(tap.rgb / (cam.w + 1.), vec3f(3.));
     halo += color * smoothstep(.52, 1.5, dot(color, vec3f(.213, .715, .072)));
     axis = -.737369 * axis + .67549 * vec2f(-axis.y, axis.x);
   }
@@ -1075,11 +1112,21 @@ fn glow(pixel: vec2f) -> vec3f {
 fn display(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
   let index = u32(pixel.y) * u32(cam.x) + u32(pixel.x);
   let sum = image[index];
-  var value = max(sum.rgb / sum.a, vec3f(0));
+  let samples = cam.w + 1.;
+  var value = max(sum.rgb / samples, vec3f(0));
+  if (rainClock.y > 0.) {
+    let light = image[index + u32(cam.x * cam.y)];
+    let energy = luminance(light.rgb);
+    if (energy > .001) {
+      let pane = vec2f(sum.a, light.a) / energy;
+      value +=
+        min(value, light.rgb / samples) * rainContrast(pane, rainClock.x);
+    }
+  }
   let corner = pixel.xy / cam.xy - .5;
   // Ramp in diffusion as noise settles. Keep preview drags inexpensive.
-  if (sum.a > 32.) {
-    value += .085 * smoothstep(32., 96., sum.a) * glow(pixel.xy);
+  if (samples > 32.) {
+    value += .085 * smoothstep(32., 96., samples) * glow(pixel.xy);
   }
   value *= 1. - .73 * dot(corner, corner);
   value *=

@@ -51,6 +51,61 @@ try {
   assert(!(await shot("palette-normal")).equals(white));
   await daylight.click();
   assert((await shot("palette-bright")).equals(white));
+  // Compare only the canvas. A button changing colour is not evidence that
+  // the projected light moves, and the unlit wall should remain stationary.
+  const rain = page.locator("#rain");
+  assert.equal(await rain.getAttribute("aria-pressed"), "false");
+  await rain.click();
+  await settle();
+  const frames = [white];
+  for (let i = 0; i < 4; i++) {
+    await page.waitForTimeout(180);
+    frames.push(await page.screenshot({ style: "nav{visibility:hidden}" }));
+  }
+  const differences = await page.evaluate(
+    async (images) => {
+      const ctx = new OffscreenCanvas(980, 730).getContext("2d");
+      const pixels = [];
+      for (const data of images) {
+        const blob = await (
+          await fetch("data:image/png;base64," + data)
+        ).blob();
+        const bitmap = await createImageBitmap(blob);
+        ctx.drawImage(bitmap, 0, 0);
+        pixels.push(ctx.getImageData(0, 0, 980, 730).data);
+        bitmap.close();
+      }
+      const dry = pixels.shift();
+      // Compare the lit areas independently so a working tabletop cannot
+      // hide missing light samples on a petal or the front of the vase.
+      function motion(x, y, width, height) {
+        let peak = 0;
+        for (let j = y; j < y + height; j++) {
+          for (let i = 4 * (980 * j + x); i < 4 * (980 * j + x + width); i++) {
+            const values = pixels.map((frame) => frame[i]);
+            if (Math.max(...values) > dry[i] + 1)
+              throw Error("Rain added light");
+            peak = Math.max(peak, Math.max(...values) - Math.min(...values));
+          }
+        }
+        return peak;
+      }
+      return {
+        flower: motion(435, 198, 92, 58),
+        fallen: motion(591, 552, 47, 11),
+        glass: motion(457, 456, 80, 86),
+        water: motion(457, 490, 80, 38),
+        table: motion(350, 530, 390, 120),
+        wall: motion(800, 80, 140, 300),
+      };
+    },
+    frames.map((frame) => frame.toString("base64")),
+  );
+  for (const [region, peak] of Object.entries(differences)) {
+    assert(region === "wall" ? peak === 0 : peak > 1, region);
+  }
+  await rain.click();
+  assert((await shot("palette-dry")).equals(white));
   const crystal = page.locator("#crystal");
   await crystal.click();
   assert(!(await shot("palette-crystal")).equals(white));

@@ -1,4 +1,4 @@
-﻿import { mkdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
@@ -33,6 +33,26 @@ try {
   if (errors.length) throw new Error(errors[0]);
   await page.screenshot({ path: "docs/pink-closeup.jpg", quality: 96 });
   console.log("Saved docs/pink-closeup.jpg");
+
+  // Tilt toward the table and crop the lit glass and petals at native
+  // resolution. Wait for the display-only rain animation to start.
+  await page.keyboard.press("Escape");
+  await page.locator('[data-hue="White"]').click();
+  await page.mouse.move(800, 300);
+  await page.mouse.down();
+  await page.mouse.move(800, 457, { steps: 5 });
+  await page.mouse.up();
+  await page.locator("#rain").click();
+  await page.waitForSelector('canvas[data-samples="192"]', { timeout: 90000 });
+  await page.waitForTimeout(650);
+  if (errors.length) throw new Error(errors[0]);
+  await page.screenshot({
+    path: "docs/rain.jpg",
+    quality: 96,
+    clip: { x: 300, y: 478, width: 1000, height: 562 },
+    style: "nav { visibility: hidden }",
+  });
+  console.log("Saved docs/rain.jpg");
 } finally {
   await browser?.close();
   await server.close();
