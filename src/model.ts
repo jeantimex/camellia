@@ -1,20 +1,20 @@
 import { petalColors } from "./petalColors";
 import { garden, petalGrid } from "./garden";
-import { sprig, bottle } from "./sprig";
+import { bottle } from "./sprig";
 import { petalPoint } from "./petals";
 type Point = [number, number, number];
 const { sin, cos, abs, pow } = Math;
 
-export function model(
-  fit: { radius: number[]; pigment: number[] },
-  morning = false,
-) {
+export function model(fit: { radius: number[]; pigment: number[] }) {
   let seed = 253;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const vertices: number[] = [],
     indices: number[] = [];
   const corollaScale = 1.21;
   const receptacle = -0.2;
+  // Every surface writes the same nine floats per vertex: position,
+  // unit normal, local (u,v), then material ID. Evaluate the deformed
+  // surface on either side of each sample to estimate both tangents.
   function sheet(
     nx: number,
     ny: number,
@@ -73,23 +73,19 @@ export function model(
     const tint = rand();
 
     sheet(
-      morning ? petalGrid.nx : i >= 8 ? 196 : 128,
-      morning ? petalGrid.ny : i >= 8 ? 82 : 48,
+      petalGrid.nx,
+      petalGrid.ny,
       tint,
       (u, v) => {
         const p = petalPoint(i, u, v);
-        if (morning) {
-          const edge = v ** 9;
-          const notch = Math.exp(-(((u - 0.51 * sin(i * 9.13)) / 0.043) ** 2));
-          const wear =
-            edge *
-            (0.0024 * sin(46 * u + i) +
-              0.0017 * sin(87 * u - i) -
-              0.009 * notch);
-          p[0] *= 1 + wear;
-          p[1] *= 1 + wear;
-          p[2] += edge * (0.003 * sin(39 * u + 2 * i) + 0.006 * notch);
-        }
+        const edge = v ** 9;
+        const notch = Math.exp(-(((u - 0.51 * sin(i * 9.13)) / 0.043) ** 2));
+        const wear =
+          edge *
+          (0.0024 * sin(46 * u + i) + 0.0017 * sin(87 * u - i) - 0.009 * notch);
+        p[0] *= 1 + wear;
+        p[1] *= 1 + wear;
+        p[2] += edge * (0.003 * sin(39 * u + 2 * i) + 0.006 * notch);
         return p;
       },
       i !== 10,
@@ -390,26 +386,26 @@ export function model(
       );
     }
   }
-  let localCoords;
-  if (morning) {
-    // Compute the visibility mask before rotating the two companion blooms.
-    const calibration = petalColors(
-      new Float32Array(vertices),
-      new Uint32Array(indices),
-      fit.pigment,
-    );
-    localCoords = garden(sheet, vertices, indices, calibration, petalStarts);
-    bottle((nx, ny, id, shape) =>
-      sheet(nx, ny, id, (u, v) => {
-        const p = shape(u, v);
-        p[0] += 2.48;
-        return p;
-      }),
-    );
-  } else {
-    sprig(sheet);
-    bottle(sheet);
-  }
+  // Compute the visibility mask before rotating the two companion blooms.
+  const calibration = petalColors(
+    new Float32Array(vertices),
+    new Uint32Array(indices),
+    fit.pigment,
+  );
+  const localCoords = garden(
+    sheet,
+    vertices,
+    indices,
+    calibration,
+    petalStarts,
+  );
+  bottle((nx, ny, id, shape) =>
+    sheet(nx, ny, id, (u, v) => {
+      const p = shape(u, v);
+      p[0] += 2.48;
+      return p;
+    }),
+  );
   return {
     localCoords,
     vertices: new Float32Array(vertices),

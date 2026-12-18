@@ -13,8 +13,14 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1600, height: 1100 },
   });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
   await page.goto(server.resolvedUrls.local[0]);
   await page.waitForSelector('canvas[data-samples="192"]', { timeout: 90000 });
+  if (errors.length) throw new Error(errors[0]);
   await mkdir("docs", { recursive: true });
   await page.screenshot({ path: "docs/camellia.jpg", quality: 96 });
   console.log("Saved docs/camellia.jpg");

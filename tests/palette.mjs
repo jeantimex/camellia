@@ -34,7 +34,6 @@ try {
     assert(Math.abs(rect.x + rect.width / 2 - size.width / 2) < 1);
     assert(size.height - rect.y - rect.height < 25);
   }
-  assert.equal(await page.locator("body").getAttribute("data-view"), "morning");
   assert.equal(await page.locator("nav").count(), 1);
   assert.equal((await page.locator("nav").innerText()).trim(), "");
   await checkPlacement();
@@ -69,13 +68,6 @@ try {
   await crystal.click();
   await shot("palette-glassPink");
   await crystal.click();
-  await page.goto(s.resolvedUrls.local[0] + "#render");
-  await swatch("Yellow").click();
-  await shot("palette-studio");
-  await swatch("Red").click();
-  const red = await shot("palette-studioRed");
-  await swatch("Red").click();
-  assert(!red.equals(await shot("palette-original")));
   assert.deepEqual(errors, []);
   console.log(
     "Palette, aging and crystal, per-color settings and views passed.",

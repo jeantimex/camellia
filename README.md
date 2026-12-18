@@ -1,56 +1,32 @@
-# Camellia
+﻿# Camellia
 
-An interactive still life rendered in the browser with TypeScript, WebGPU, and WGSL. Orbit the vase, look inside a flower, or turn the petals into colored glass. A progressive path tracer renders the scene in window light, including the shadows on the table and the light refracted through the water.
+[Live WebGPU scene](https://jeantimex.github.io/camellia/)
 
-![Three white camellias in a glass vase with fallen petals on a sunlit wooden table](docs/camellia.jpg)
+A progressive path tracer for a still life of three camellias in a water-filled glass vase. TypeScript generates the geometry and builds the acceleration structure. WGSL compute passes trace camera and light paths. The renderer uses the browser's WebGPU API directly.
 
-## Run locally
+![White camellias and fallen petals beside a glass vase in window light](docs/camellia.jpg)
 
-Use Node.js 22.12 or later and a WebGPU-capable browser with hardware acceleration enabled.
+## Flower geometry
 
-```sh
-git clone https://github.com/jeantimex/camellia.git
-cd camellia
-npm ci
-npm run dev
-```
+Each bloom has eight outer petals and five inner petals. In [petals.ts](src/petals.ts), a cubic spline interpolates landmarks along each petal's rim. One parameter traverses that curve and the other runs from the attachment point to the rim. A radial depth function forms the outer cup. The inner petals share a common profile near the throat, then separate as their radius increases.
 
-Open the local URL printed by Vite. Use HTTPS when serving the app outside localhost. If the image looks grainy during movement, release the pointer and let the renderer finish accumulating 192 samples per pixel.
+[model.ts](src/model.ts) samples each petal on a 94 × 44 grid of cells. Two triangles per cell give 8,272 triangles per petal and 107,536 for the 13 petals of one bloom. Finite differences on the deformed surface produce the shading normals. The stamens use tapered tubes along cubic curves, paired anther lobes and individual pollen grains.
 
-## Explore the scene
+[garden.ts](src/garden.ts) places rotated, scaled copies of the flower along the branch. Four fallen petals reuse the same contours, with a broad contact patch and raised edges. The interactive diagram in [guide.ts](src/guide.ts) projects the same petal function into SVG.
 
-| Control | Action |
-| --- | --- |
-| Drag horizontally or vertically | Orbit the vase or tilt the camera. A full canvas width makes one turn. |
-| Double-click | Reset the camera. |
-| **Z** | Toggle a 4× close-up. Drag to inspect the petals from nearby angles. |
-| **Esc** | Leave magnification and reset the camera. |
-| Color dots | Choose pink, yellow, white, or red for the flowers, buds, and fallen petals. |
-| Hourglass | Toggle 50% aging. Each color remembers its setting until reload. |
-| Diamond | Switch between natural petals and tinted glass. |
+## Surface detail
 
-The homepage opens the arrangement in morning light. Append `#render` to the URL for a single branch in studio light, or `#flower` for a close-up. In the studio, select the active swatch again to restore the original color.
+A single front projection can duplicate a petal edge when a previously hidden surface rotates into view. [petalColors.ts](src/petalColors.ts) identifies the visible petal at each calibration sample, suppresses samples near seams and propagates values only within the same petal.
 
-## How it works
+The renderer uses two material maps. The shader blends the measured relief in **veins.webp** with fibres sampled in petal coordinates. Differences in height along two triangle edges perturb the shading normal. **sprig.webp** supplies leaf and bark detail. Colour, wear and thin-sheet transmission are evaluated separately in [flower.wgsl](src/flower.wgsl).
 
-- `src/model.ts`, `petals.ts`, `sprig.ts`, and `garden.ts` build the meshes. The petals carry local texture coordinates so their veins follow the surface as the camera moves.
-- `src/bvh.ts` builds a bounding volume hierarchy to accelerate ray intersections.
-- `src/flower.wgsl` traces light paths, handles glass and water interfaces, and computes the pattern of focused light on the tabletop.
-- `src/main.ts` manages the WebGPU pipelines, camera, and sample accumulation. `src/views.ts` connects the controls to the renderer.
+## GPU pipeline
 
-## Build and verify
-
-`npm run build` type-checks the project and writes a static site to `dist/`. Run `npm run preview` to inspect that build locally.
-
-The browser checks use Playwright with an installed copy of Google Chrome. They start their own Vite servers.
-
-| Command | Purpose |
-| --- | --- |
-| `npm test` | Run geometry, palette, viewport, and camera checks. |
-| `npm run clearance` | Check leaf intersections and fallen petal placement without a browser. |
-| `npm run screen` | Regenerate the README screenshot from the fully sampled homepage. |
-
-Test captures go to the ignored `reports/` directory. Only the documentation screenshot is tracked.
+1. **Traversal.** [bvh.ts](src/bvh.ts) packs a bounding volume hierarchy in depth-first order. Each interior node stores the index immediately after its subtree. A ray that misses the box jumps to that index without a traversal stack.
+2. **Caustics.** A light pass sends rays from the sun through the vase and accumulates energy on a tabletop grid. Camera movement reuses this grid. Changing the glass material invalidates it.
+3. **Lighting.** Each camera path samples direct sun or an extended window, tests visibility and follows up to three diffuse bounces. A backlighting term approximates transmission through petals and increases towards the rim.
+4. **Dielectrics.** The vase models separate air, glass and water interfaces. The refractive indices are 1.515 for glass and 1.333 for water. Glass petals approximate the exit surface analytically to avoid a second mesh.
+5. **Accumulation.** [main.ts](src/main.ts) renders a reduced-resolution three-sample preview during interaction. At rest, it accumulates 192 samples per pixel in a floating-point buffer. The display pass averages the samples, compresses highlights and applies gamma correction.
 
 ## License
 

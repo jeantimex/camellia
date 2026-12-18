@@ -1,0 +1,4 @@
+dist/
+reports/
+src/fit.json
+package-lock.json

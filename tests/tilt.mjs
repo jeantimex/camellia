@@ -14,7 +14,7 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage({ viewport: { width: 960, height: 637 } });
-  await page.goto(server.resolvedUrls.local[0] + "#render");
+  await page.goto(server.resolvedUrls.local[0]);
   async function read(name) {
     await page.waitForTimeout(130);
     await page.waitForFunction(

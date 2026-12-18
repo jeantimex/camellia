@@ -227,6 +227,9 @@ function spline(points: Rim, t: number) {
     );
   });
 }
+// u traverses the rim from one shoulder (-1) to the other (+1).
+// v advances from the attachment point (0) to the exposed lip (1).
+// Leave a small width at the root to avoid degenerate normal estimates.
 export function petalPoint(
   i: number,
   u: number,

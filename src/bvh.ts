@@ -15,6 +15,8 @@ export function buildBVH(vertices: Float32Array, indices: Uint32Array) {
     }
   }
   const nodes = new Float32Array(16 * count);
+  // WGSL packs each node into two vec3f/u32 pairs. Write the link and
+  // triangle count through an integer view so their bit patterns survive.
   const bits = new Uint32Array(nodes.buffer);
   let cursor = 0;
   function split(first: number, end: number, depth: number) {

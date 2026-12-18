@@ -106,3 +106,116 @@ canvas:active {
   color: #172a30;
   background: #edf8ffab;
 }
+
+@media (max-width: 360px) {
+  .palette {
+    --size: 11.6vw;
+  }
+}
+
+#guide {
+  position: fixed;
+  inset: 0 14px 0 auto;
+  margin: auto 0;
+  width: min(440px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: #f9f7f1;
+  color: #25342c;
+  box-shadow: 0 12px 70px #111a1633;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #b8bcb1 transparent;
+  font:
+    400 15px/1.65 system-ui,
+    sans-serif;
+}
+#guide::backdrop {
+  background: #10171533;
+}
+#guide header {
+  position: sticky;
+  top: 0;
+  background: #f9f7f1f5;
+  border-bottom: 1px solid #2735271a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 20px 12px 28px;
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+}
+#guide button {
+  cursor: pointer;
+  border: none;
+  border-radius: 40px;
+}
+#guide header button {
+  display: grid;
+  place-items: center;
+  background: #e9eae2;
+  color: inherit;
+  width: 36px;
+  height: 36px;
+}
+#guide button:hover {
+  filter: brightness(0.93);
+}
+#guide article {
+  padding: 26px clamp(20px, 5vw, 30px) 36px;
+}
+#guide h1,
+#guide h2 {
+  font:
+    400 36px/1.12 Georgia,
+    serif;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+#guide h2 {
+  font-size: 25px;
+  margin-top: 32px;
+}
+#guide p {
+  margin: 12px 0;
+  color: #414c45;
+}
+#guide figure {
+  margin: 24px 0;
+  background: #ecece2;
+  border-radius: 16px;
+  padding: 12px 20px 20px;
+}
+#layers {
+  width: 100%;
+  display: block;
+}
+#guide label {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 600;
+  font-size: 13px;
+}
+#count {
+  width: 100%;
+  margin: 6px 0;
+  accent-color: #375945;
+  cursor: pointer;
+}
+#guide figcaption {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #546054;
+}
+#inspect {
+  margin-top: 12px;
+  background: #294737;
+  color: white;
+  padding: 14px 21px;
+  font: 600 14px system-ui;
+}
