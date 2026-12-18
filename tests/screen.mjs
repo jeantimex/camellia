@@ -24,6 +24,15 @@ try {
   await mkdir("docs", { recursive: true });
   await page.screenshot({ path: "docs/camellia.jpg", quality: 96 });
   console.log("Saved docs/camellia.jpg");
+
+  await page.locator('[data-hue="Pink"]').click();
+  await page.keyboard.press("z");
+  await page.waitForSelector('body.macro canvas[data-samples="192"]', {
+    timeout: 90000,
+  });
+  if (errors.length) throw new Error(errors[0]);
+  await page.screenshot({ path: "docs/pink-closeup.jpg", quality: 96 });
+  console.log("Saved docs/pink-closeup.jpg");
 } finally {
   await browser?.close();
   await server.close();

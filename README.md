@@ -20,6 +20,14 @@ A single front projection can duplicate a petal edge when a previously hidden su
 
 The renderer uses two material maps. The shader blends the measured relief in **veins.webp** with fibres sampled in petal coordinates. Differences in height along two triangle edges perturb the shading normal. **sprig.webp** supplies leaf and bark detail. Colour, wear and thin-sheet transmission are evaluated separately in [flower.wgsl](src/flower.wgsl).
 
+The 4× view below shows the pink material. The shader blends a stronger blush near the throat into a pale rim. Small variations along the veins break up the colour gradient without changing the petal geometry.
+
+![Pink camellia at 4× showing fine petal veins, curved filaments and golden anthers](docs/pink-closeup.jpg)
+
+## Window light
+
+The sun button toggles **Extra daylight**, enabled by default. It scales the broad window light and room reflections by 1.68. The direct sun stays at the same intensity, so shadowed petals brighten while the bright patterns cast through the vase retain their original intensity. The renderer can reuse the cached caustics when the light setting changes.
+
 ## GPU pipeline
 
 1. **Traversal.** [bvh.ts](src/bvh.ts) packs a bounding volume hierarchy in depth-first order. Leaves hold up to three triangles. On depth splits, the builder visits the higher-Z child first so the default camera can find nearby petals early and prune more distant boxes. Each interior node stores the index immediately after its subtree. A ray that misses the box jumps to that index without a traversal stack.
