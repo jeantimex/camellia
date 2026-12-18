@@ -5,7 +5,9 @@ export type Sheet = (
   material: number,
   point: (u: number, v: number) => Point,
 ) => void;
+
 const { sin, cos, PI, hypot, abs } = Math;
+
 export const mul = (p: Point, s: number): Point => [
   p[0] * s,
   p[1] * s,
@@ -44,11 +46,20 @@ export function bladePoint(
   const bend =
     curl * (0.33 + 0.67 * sin(PI * t)) * (1 + 0.26 * u * sin(5 * t + phase));
   const angle = u * bend;
+
+  // For a circular arc of unit length, radius is the reciprocal of bend. Resolve
+  // the arc into horizontal reach and vertical rise. Near zero bend use the flat
+  // limit to avoid division by zero and cancellation in 1 - cos(angle).
   const lateral = abs(bend) < 0.0001 ? u : sin(angle) / bend;
   const raised = abs(bend) < 0.0001 ? 0 : (1 - cos(angle)) / bend;
+
+  // Only the last portion of the leaf lifts away from the midrib. Pull the tip
+  // back along the axis for either sign of lift so a curled tip also looks
+  // shorter in silhouette.
   const turn = Math.max(0, (t - 0.64) / 0.36);
   const tip = lift * turn * turn;
   const end = add(mul(normal, tip), mul(dir, -0.37 * abs(tip) * turn));
+
   return add(
     add(rib, end),
     add(mul(across, width * lateral), mul(normal, relief + width * raised)),
@@ -58,8 +69,15 @@ export function bladePoint(
 // A single shared boundary separates water and glass. Rings run up the
 // outside, over the lip and back down the inside, preserving orientation.
 export function bottle(sheet: Sheet) {
+  // The three profiles correspond to air/glass (11), water/glass (12) and
+  // air/water (13). They meet at the same contact ring. Keep these IDs and
+  // orientations synchronized with nextMedium in the shader.
   const cx = -1.88,
     cz = -0.34;
+
+  // Each profile point is a radius and a world-space height. Sweep the segment
+  // between adjacent points around Y. The winding of the profile determines which
+  // side of the mesh a refracted ray is entering.
   function lathe(profile: number[][], id: number) {
     const N = profile.length - 1;
     for (let i = 0; i < N; i++) {
@@ -68,11 +86,16 @@ export function bottle(sheet: Sheet) {
       sheet(160, 1, id, (u, t) => {
         const a = u * PI,
           radius = r + (r1 - r) * t;
+
         return [cx + radius * sin(a), y + (y1 - y) * t, cz + radius * cos(a)];
       });
     }
   }
+
   // Rounded shoulders and a rolled mouth.
+  // Trace the outer shoulder upward, then reverse the inset shoulder for the
+  // inner wall. The vertical offset near the steepest part helps maintain
+  // separation between the two surfaces.
   function shoulder(offset: number, reverse: boolean) {
     const rings = [];
     for (let i = 0; i <= 32; i++) {
@@ -82,8 +105,10 @@ export function bottle(sheet: Sheet) {
         -3.27 + 0.69 * t - ((0.029 * offset) / 0.026) * sin(t * PI),
       ]);
     }
+
     return reverse ? rings.reverse() : rings;
   }
+
   lathe(
     [
       [0.001, -4.526],
@@ -110,6 +135,7 @@ export function bottle(sheet: Sheet) {
     ],
     11,
   );
+
   lathe(
     [
       [0.738, -3.53],
@@ -122,6 +148,7 @@ export function bottle(sheet: Sheet) {
     ],
     12,
   );
+
   lathe(
     [
       [0.738, -3.53],

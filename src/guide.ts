@@ -13,8 +13,10 @@ function drawLayers() {
   const visible = count.valueAsNumber;
   total.value = visible + " / " + count.max;
   diagram.replaceChildren();
+
   for (let i = 0; i < visible; i++) {
     const points: string[] = [];
+
     function addPoint(u: number, v: number) {
       const [x, y, z] = petalPoint(i, u, v);
       points.push(
@@ -23,9 +25,14 @@ function drawLayers() {
           (119 - 132 * (0.55 * y + 0.835 * z)).toFixed(2),
       );
     }
+
+    // Trace one shoulder out from the root, the entire margin, then the opposite
+    // shoulder back to the root. Sampling the margin more densely preserves the
+    // small scallops at the tip.
     for (let j = 0; j < 20; j++) addPoint(-1, j / 20);
     for (let j = 0; j <= 80; j++) addPoint(j / 40 - 1, 1);
     for (let j = 19; j >= 0; j--) addPoint(1, j / 20);
+
     const path = document.createElementNS(
       "http://www.w3.org/2000/svg",
       "polygon",
@@ -38,16 +45,20 @@ function drawLayers() {
     diagram.append(path);
   }
 }
+
 count.oninput = drawLayers;
+
 document.querySelector<HTMLButtonElement>("#info")!.onclick = () => {
   drawLayers();
   guide.showModal();
   guide.scrollTop = 0;
 };
+
 document.querySelector<HTMLButtonElement>("#inspect")!.onclick = () => {
   guide.close();
   setMacro(true);
 };
+
 guide.addEventListener("keydown", (event) => event.stopPropagation());
 guide.addEventListener("click", (event) => {
   if (event.target !== guide) return;

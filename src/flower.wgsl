@@ -1,3 +1,6 @@
+// Camera data is measured in physical pixels. XY is the render extent, Z is
+// pixels per world unit and W is the zero-based sample number. Both trace and
+// display must use the same row stride.
 @group(0) @binding(0) var<uniform> cam: vec4f;
 
 struct Node {
@@ -33,6 +36,7 @@ fn screen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 fn hash(p: vec2f) -> f32 {
   var q = fract(p.xyx * .1031);
   q += dot(q, q.yzx + 33.33);
+
   return fract((q.x + q.y) * q.z);
 }
 
@@ -62,20 +66,28 @@ struct Hit {
 // glass, petals and opaque leaves transmit different amounts of light.
 fn intersect(o: vec3f, d: vec3f) -> Hit {
   var hit = Hit(10., 0u, vec2f(0));
+
+  // Reuse the inverse direction across all boxes. A small substitute for a
+  // parallel component avoids zero times infinity at a box face.
   let inv = 1. / select(d, vec3f(1e-9), abs(d) < vec3f(1e-9));
   var i = 0u;
   let end = nodes[0].link;
+
   while (i < end) {
     let node = nodes[i];
     let a = (node.lo - o) * inv;
     let b = (node.hi - o) * inv;
     let l = min(a, b);
     let h = max(a, b);
+
+    // Intersect the three slab intervals with the usable ray segment.
+    // A box beyond the closest known surface cannot improve the hit.
     let inside =
       max(max(l.x, l.y), max(l.z, .00006)) <= min(
         min(h.x, h.y),
         min(h.z, hit.distance),
       );
+
     if (node.count == 0u) {
       i = select(node.link, i + 1u, inside);
       continue;
@@ -84,17 +96,24 @@ fn intersect(o: vec3f, d: vec3f) -> Hit {
     if (!inside) {
       continue;
     }
+
     for (var t = node.link; t < node.link + node.count; t++) {
       let tri = faces[t];
+
+      // Moller-Trumbore solves for distance and two barycentric weights. Accept
+      // both determinant signs so a petal can be hit from either side. Only
+      // nearly parallel rays are discarded here.
       let p = cross(d, tri.f);
       let det = dot(tri.e, p);
       if (abs(det) < 1e-12) {
         continue;
       }
+
       let delta = o - tri.a;
       let u = dot(delta, p) / det;
       let q = cross(delta, tri.e);
       let v = dot(d, q) / det;
+
       let dist = dot(tri.f, q) / det;
       if
         (u >= 0.
@@ -107,6 +126,7 @@ fn intersect(o: vec3f, d: vec3f) -> Hit {
       }
     }
   }
+
   return hit;
 }
 
@@ -114,6 +134,9 @@ fn readVertex(i: u32) -> vec3f {
   return vec3f(vertices[i], vertices[i + 1u], vertices[i + 2u]);
 }
 
+// Hit.uv contains barycentric weights for B and C, not texture coordinates. Use
+// the remaining weight for A. In each nine-float record, offset 3 selects the
+// normal and offset 6 selects (u, v, material).
 fn interpolate(f: Face, b: vec2f, k: u32) -> vec3f {
   return
     readVertex(f.i * 9u + k) * (1. - b.x - b.y)
@@ -126,9 +149,13 @@ var<private> seed: u32;
 fn random() -> f32 {
   seed = seed * 747796405u + 2891336453u;
   let w = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
+
   return f32((w >> 22u) ^ w) * 2.3283064e-10;
 }
 
+// A uniform disk needs more samples in its wider outer rings. Taking the square
+// root of the random radius makes the probability inside radius r proportional to
+// r squared.
 fn disk() -> vec2f {
   let a = 6.283185 * random();
   return sqrt(random()) * vec2f(cos(a), sin(a));
@@ -198,6 +225,7 @@ fn pigment(m: vec3f, xy: vec2f) -> vec3f {
         .84 + .155 * abs(fract(length * .5) * 2. - 1.),
       );
     let bark = textureSampleLevel(sprigTexture, linearSampler, uv, 0.).rgb;
+
     let grain = vec2f(u * 15. + .47 * sin(11. * length), length * 9.);
     let ridge = noise(grain + .46 * noise(grain * 2.3));
     let fissure = 1. - smoothstep(.11, .29, ridge);
@@ -226,6 +254,7 @@ fn pigment(m: vec3f, xy: vec2f) -> vec3f {
     color =
       vec3f(.95, .55 + .10 * fract(m.z), .012) * (.9 + .19 * noise(xy * 770.));
   }
+
   return pow(max(color, vec3f(.006)), vec3f(2.2));
 }
 
@@ -247,6 +276,7 @@ fn rotate(v: vec3f) -> vec3f {
 // Rectangular daylight source on the left wall, in world coordinates.
 const windowCenter = vec3f(-6.3, .46, 1.42);
 const windowHalf = vec2f(3.8, 2.56);
+
 // High light through the upper panes projects the flowers beside the vase.
 const sunDir = vec3f(-.452, 1., -.51);
 
@@ -261,6 +291,7 @@ fn shafts(p: vec3f) -> f32 {
       abs(z),
     ));
   let gauze = .52 + .42 * smoothstep(-.5, .75, sin(x * 2.9 + .21));
+
   return sky * gauze;
 }
 
@@ -305,6 +336,7 @@ fn windowReflection(o: vec3f, d: vec3f) -> vec3f {
 fn roomWall(p: vec2f) -> vec3f {
   let spill = exp(-.055 * dot(p - vec2f(-3., .62), p - vec2f(-3., .62)));
   let plaster = .96 + .054 * noise(p * 1.4) + .018 * noise(p * 18.);
+
   let wall =
     mix(vec3f(.037, .034, .03), vec3f(.234, .214, .181), spill) * plaster;
   let x = p.x + .025 * p.y + .042 * noise(p * .72);
@@ -315,6 +347,7 @@ fn roomWall(p: vec2f) -> vec3f {
       + .05 * sin(18. * x);
   let linen =
     vec3f(.72, .714, .66) * folds * (.66 + .3 * smoothstep(-4., 1., p.y));
+
   return mix(linen, wall, smoothstep(-3.75, -3.28, x));
 }
 
@@ -328,6 +361,9 @@ fn windowIrradiance(ray: vec3f) -> vec3f {
 // Stratify light selection over the accumulated samples independently per pixel.
 var<private> lightPhase: f32;
 
+// Estimate two direct light sources with one shadow ray. Keep this split
+// synchronized with the reciprocal probability factors in tabletop and radiance,
+// or changing the sampling ratio will change the exposure.
 fn chooseSun() -> bool {
   lightPhase = fract(lightPhase + .618034);
   return lightPhase < .34;
@@ -345,9 +381,13 @@ fn fresnelGlass(fromIOR: f32, toIOR: f32, cosine: f32) -> f32 {
   return r * r + (1. - r * r) * pow(1. - clamp(cosine, 0., 1.), 5.);
 }
 
+// The material labels the interface, not the volume. On the wet wall (12) a ray
+// leaving glass enters water. On the dry wall (11) it enters air. At the meniscus
+// (13) the interior is water.
 fn nextMedium(material: f32, entering: bool) -> f32 {
   let inside = select(1.333, glassIOR, material < 12.5);
   let outside = select(1., 1.333, material > 11.5 && material < 12.5);
+
   return select(outside, inside, entering);
 }
 
@@ -356,6 +396,7 @@ fn nextMedium(material: f32, entering: bool) -> f32 {
 @compute @workgroup_size(8, 8)
 fn traceCaustics(@builtin(global_invocation_id) id: vec3u) {
   seed = (id.y * 1536u + id.x) * 1999993u;
+
   let xz = bottleXZ - 1.15 + (vec2f(id.xy) + vec2f(random(), random())) / 512.;
   var d = -normalize(directRay());
   var o = vec3f(xz.x, -4.55, xz.y) - 9. * d;
@@ -368,15 +409,21 @@ fn traceCaustics(@builtin(global_invocation_id) id: vec3u) {
     if (toTable >= 0. && toTable < hit.distance && d.y < 0. && glassHit) {
       let cell = vec2i(floor(((o + d * toTable).xz - fluxOrigin) * 64.));
       if (all(cell >= vec2i(0)) && all(cell < vec2i(384))) {
+        // Many refracted rays can land in the same cell. Accumulate energy in
+        // fixed-point units of 1/1024 so an integer atomic addition preserves
+        // contributions from concurrent workgroups.
         atomicAdd(&flux[u32(cell.y * 384 + cell.x)], u32(energy * 1024. + .5));
       }
       return;
     }
+
     if (hit.distance >= 10.) {
       return;
     }
+
     let f = faces[hit.index];
     let material = vertices[f.i * 9u + 8u];
+
     let pos = o + d * hit.distance;
     if (material < 10.5) {
       if (material >= 1.8) {
@@ -387,6 +434,7 @@ fn traceCaustics(@builtin(global_invocation_id) id: vec3u) {
       continue;
     }
     glassHit = true;
+
     let normal = normalize(interpolate(f, hit.uv, 3u));
     let entering = dot(normal, d) < 0.;
     let n = select(-normal, normal, entering);
@@ -394,10 +442,12 @@ fn traceCaustics(@builtin(global_invocation_id) id: vec3u) {
     let r0 = (medium - next) / (medium + next);
     let fresnel =
       r0 * r0 + (1. - r0 * r0) * pow(1. - clamp(-dot(n, d), 0., 1.), 5.);
+
     let through = refract(d, n, medium / next);
     if (medium > 1.) {
       energy *= exp(-select(.058, .39, medium > 1.4) * hit.distance);
     }
+
     if (dot(through, through) < .1 || random() < fresnel) {
       d = reflect(d, n);
       o = pos + n * .00014;
@@ -409,6 +459,9 @@ fn traceCaustics(@builtin(global_invocation_id) id: vec3u) {
   }
 }
 
+// Convert world XZ to the grid of light deposits. The half-cell shift puts
+// integer coordinates at cell centres. A normalized 4 by 4 Gaussian footprint
+// smooths sparse deposits without changing a uniform field.
 fn causticLight(pos: vec3f) -> f32 {
   let uv = (pos.xz - fluxOrigin) * 64. - .5;
   let cell = vec2i(floor(uv));
@@ -426,6 +479,7 @@ fn causticLight(pos: vec3f) -> f32 {
       norm += w;
     }
   }
+
   // 512 rays / world unit and 64 cells / world unit on each axis.
   return sum / (norm * 64. * 1024.);
 }
@@ -436,6 +490,7 @@ fn tabletop(pos: vec3f) -> vec3f {
   let direct = chooseSun();
   let ray = select(windowSample() - pos, directRay(), direct);
   let l = normalize(ray);
+
   let hit = intersect(pos + .0002 * vec3f(0, 1, 0), l);
   var lit = 1.;
   if (hit.distance < min(10., length(ray))) {
@@ -448,6 +503,7 @@ fn tabletop(pos: vec3f) -> vec3f {
   let contact =
     1. - .55 * exp(-pow(abs(r - .69) * 16., 2.)) - .26 * exp(-r * r * 2.);
   let z = q.y + .063 * noise(q * vec2f(.39, 1.18)) + .012 * sin(q.x * 1.6);
+
   let grain =
     .68
       + .28 * noise(vec2f(q.x * .39, z * 6.))
@@ -459,7 +515,9 @@ fn tabletop(pos: vec3f) -> vec3f {
     causticLight(pos) * normalize(sunDir).y * vec3f(1.16, .892, .604);
   let diffuse = vec3f(.141, .112, .095) + light * l.y * lit + focused;
   let polish = .038 * exp(-.21 * abs(q.x + 2.)) * lit;
+
   let nearShade = 1. - .62 * exp(-hit.distance * 14.);
+
   return nearShade * contact * (oak * diffuse + polish);
 }
 
@@ -472,6 +530,7 @@ fn petalRelief(xy: vec2f, m: vec3f, confidence: f32) -> f32 {
       .30 - .204 * m.y,
     );
   let silk = textureSampleLevel(veinMap, linearSampler, uv, 0.).r;
+
   let grain =
     textureSampleLevel(
       veinMap,
@@ -479,6 +538,7 @@ fn petalRelief(xy: vec2f, m: vec3f, confidence: f32) -> f32 {
       xy * vec2f(.49393, -.49393) + .5,
       0.,
     ).r;
+
   return mix(silk, grain, confidence) - .502;
 }
 
@@ -515,7 +575,9 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
     if (bounce >= 3) {
       break;
     }
+
     let hit = intersect(o, d);
+
     if (step == 0) {
       // Single scattering by fine dust along the visible length of the camera ray.
       let span = min(hit.distance, 7.);
@@ -523,6 +585,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
       let haze = span * .004 * shafts(air) * exp(-.21 * (air.x + 3.));
       result += vec3f(1., .82, .54) * haze;
     }
+
     if (hit.distance >= 10.) {
       if (bounce == 0) {
         if (reflected) {
@@ -530,6 +593,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
         }
         let farPoint =
           o + d * ((8.2 + select(0., 2.4, step == 0)) / max(.25, length(d.xz)));
+
         let wall =
           roomWall(vec2f(dot(farPoint.xz, vec2f(tilt.y, -tilt.x)), farPoint.y));
         let horizon =
@@ -541,34 +605,47 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
         return
           result + weight * mix(tabletop(o + max(t, 0.) * d), wall, horizon);
       }
+
       let bounceLight =
         mix(
           vec3f(.172, .117, .074),
           vec3f(.39, .38, .363),
           smoothstep(-.78, .87, d.y),
         );
+
       return result + weight * bounceLight;
     }
+
     let pos = o + hit.distance * d;
+
     let f = faces[hit.index];
     let m = interpolate(f, hit.uv, 6u);
+
     let face = normalize(cross(f.e, f.f));
+
+    // Keep two normals. The geometric normal faces the incoming ray and decides
+    // which side receives a ray offset. The interpolated normal follows the
+    // curved surface and can safely take fine vein perturbations.
     let ng = select(face, -face, dot(d, face) > 0.);
     let smoothN = normalize(interpolate(f, hit.uv, 3u));
     var n = select(smoothN, -smoothN, dot(smoothN, ng) < 0.);
     let petal = m.z < 1.8;
     let leaf = m.z >= 2. && m.z < 3.;
+
     if (m.z > 10.5) {
       // Interfaces: outer glass/air, submerged glass/water, water/air.
       let next = nextMedium(m.z, dot(smoothN, d) < 0.);
       let ratio = medium / next;
       let fresnel = fresnelGlass(medium, next, dot(-d, n));
+
       let through = refract(d, n, ratio);
+
       if (medium > 1.4) {
         weight *= exp(-glassAbsorption * hit.distance);
       } else if (medium > 1.2) {
         weight *= exp(-vec3f(.077, .031, .023) * hit.distance);
       }
+
       if (step == 0 && dot(through, through) > .1) {
         // Resolve the front pane deterministically to avoid sparse bright noise.
         result += weight * fresnel * windowReflection(pos, reflect(d, n));
@@ -587,6 +664,10 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
       }
       continue;
     }
+
+    // Interpolate source coordinates and calibration confidence using the same
+    // triangle weights as the surface normal. World XY would slide the vein
+    // pattern across a rotated bloom or a fallen petal.
     var paint =
       correction[f.i] * (1. - hit.uv.x - hit.uv.y)
         + correction[f.j] * hit.uv.x
@@ -596,6 +677,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
     if (!petal) {
       albedo = pigment(m, localXY);
     }
+
     if (petal) {
       let id = m.z * 73.1;
       let detail = petalRelief(localXY, m, paint.z);
@@ -612,6 +694,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
           + vec3f(.53, .78, .92) * detail
           + .075 * streak
           + .079 * fleck);
+
       // Scattered amber bruising at exposed rims and a few grains near the throat.
       let nick = noise(tissue * vec2f(24., 8.));
       let fallen = m.z > 1.3 && m.z < 1.5;
@@ -645,6 +728,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
       if (m.y < .35 && hash(floor(tissue * 390.)) > .997) {
         albedo = vec3f(.98, .43, .043);
       }
+
       // Convert the height difference along the mesh to a world-space slope.
       let de = correction[f.j].xy - correction[f.i].xy;
       let df = correction[f.k].xy - correction[f.i].xy;
@@ -652,6 +736,10 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
       let mf = readVertex(f.k * 9u + 6u) - readVertex(f.i * 9u + 6u);
       let he = petalRelief(localXY + de, m + me, paint.z) - detail;
       let hf = petalRelief(localXY + df, m + mf, paint.z) - detail;
+
+      // Solve for a tangent-plane gradient whose dot products with the two
+      // triangle edges match the measured changes in relief. The area denominator
+      // converts those changes to slopes at the current mesh scale.
       let slope =
         (he * cross(f.f, n) + hf * cross(n, f.e)) / max(
           length(cross(f.e, f.f)),
@@ -688,11 +776,13 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
     } else if (m.z >= 7. && m.z < 8.) {
       albedo = vec3f(.83, .69, .24) * (.61 + .32 * albedo.r);
     }
+
     if (petal) {
       if (petals.z > 0.) {
         // Drying follows the fibres, starting along exposed rims.
         let uv = m.xy + vec2f(73.1 * m.z, 0.);
         let mottle = noise(uv * vec2f(9., 6.));
+
         let grain = noise(uv * vec2f(86., 55.));
         let age =
           petals.z * select(
@@ -712,17 +802,23 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
             min(.94, age * (.74 * dry + .81 * speck)),
           );
       }
+
       if (petals.y > 0.) {
         // A thin crystal shell with a rounded lip. Trace both interfaces
         // analytically so the sheet needs no coincident back-face mesh.
         let uv0 = readVertex(f.i * 9u + 6u).xy;
         let du = readVertex(f.j * 9u + 6u).xy - uv0;
         let dv = readVertex(f.k * 9u + 6u).xy - uv0;
+
+        // Invert the local UV mapping to recover directions across and along the
+        // petal. Normalization removes the magnitude of the determinant, but its
+        // sign is still needed to keep the bevel facing outward.
         let orientation = sign(du.x * dv.y - du.y * dv.x);
         let U =
           normalize((f.e * dv.y - f.f * du.y) * orientation + vec3f(1e-12));
         let V =
           normalize((f.f * du.x - f.e * dv.x) * orientation + vec3f(1e-12));
+
         let edge = smoothstep(.922, 1., max(m.y, abs(m.x)));
         let lip =
           U * sign(m.x) * smoothstep(.92, 1., abs(m.x)) + V * smoothstep(
@@ -730,6 +826,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
             1.,
             m.y,
           );
+
         // Polished, gently convex faces taper into a rolled glass edge.
         let bevel =
           U * (.065 * m.x + .008 * sin(21. * m.x + 5. * m.y))
@@ -739,58 +836,85 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
           normalize(
             mix(select(smoothN, -smoothN, dot(smoothN, ng) < 0.), n, .06),
           );
+
         let normal = normalize(base + bevel);
         let cosI = clamp(-dot(normal, d), 0., 1.);
         let inside = refract(d, normal, 1. / glassIOR);
         let exitN = normalize(base - .77 * bevel);
         let outside = refract(inside, exitN, glassIOR);
+
+        // refract returns a zero vector for total internal reflection. Also
+        // reject an exit direction that points back through the front face of the
+        // approximate shell. In either case keep just the reflected contribution.
         let tir = dot(outside, outside) < .1 || dot(outside, ng) > .0;
         let front = fresnelGlass(1., glassIOR, cosI);
         let back = fresnelGlass(glassIOR, 1., -dot(exitN, outside));
         let reflectedDir = reflect(d, normal);
+
+        // The rim tapers, while an oblique ray travels farther through the glass.
+        // Limit the grazing-angle correction because the thin-sheet approximation
+        // has no side wall to stop a nearly tangent ray.
         let path = (1. - .49 * edge) / max(.55, -dot(normal, inside));
         let tint = clamp(albedo, vec3f(.012), vec3f(1.));
         let thickness = .022 * path;
+
         let glass =
           pow(tint, vec3f(.21 * path)) * exp(-glassAbsorption * thickness);
+
         let behind = reflect(inside, exitN);
         let returnDir = refract(behind, -normal, glassIOR);
         let second =
           normalize(
             select(reflectedDir, returnDir, dot(returnDir, returnDir) > .1),
           );
+
+        // The first reflection comes straight from the front surface. The second
+        // crosses the tinted glass twice, once on the way to the back face and
+        // once on the way out, hence the two absorption factors.
         let specular =
           front * windowReflection(pos, reflectedDir) + (1. - front)
             * back
             * glass
             * glass
             * windowReflection(pos, second);
+
         // Roll off intense window reflections without changing their hue.
         let peak = max(specular.r, max(specular.g, specular.b));
         result += weight * specular / (1. + 1.48 * max(0., peak - .15));
+
         if (tir) {
           return result;
         }
+
         weight *= glass * (1. - front) * (1. - back);
         o = pos + inside * thickness;
         d = outside;
         continue;
       }
     }
+
     if (leaf && dot(face, d) > 0.) {
       albedo = albedo * vec3f(1.22, 1.15, 1.18) + vec3f(.027, .05, .019);
     }
     bounce++;
+
     // Preserve the sample sequence used for window lighting.
     _ = disk();
     let direct = chooseSun();
     let ray = select(windowSample() - pos, directRay(), direct);
     let l = normalize(ray);
+
     let nl = dot(n, l);
     let back = dot(ng, l) < 0.;
+
+    // Offset towards the light using the actual triangle normal. A perturbed
+    // shading normal could put the origin on the wrong side of a crease and cause
+    // a petal to shadow itself.
     let shadow = intersect(pos + select(ng, -ng, back) * .00013, l);
+
     // Shorter light paths near the lip transmit more diffuse daylight.
     let thin = smoothstep(.14, .94, m.y);
+
     let nh = max(dot(n, normalize(l - d)), 0.);
     let gloss =
       select(
@@ -799,9 +923,11 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
         leaf,
       );
     let sheen = select(gloss, .14 * gloss, m.z >= 8. && m.z < 9.);
+
     let rim = pow(1. - clamp(dot(n, -d), 0., 1.), 3.);
     let light =
       select(windowIrradiance(ray) / .66, sunColor(pos) / .34, direct);
+
     var sun = vec3f(1.);
     if (shadow.distance < min(10., length(ray))) {
       let blocker = vertices[faces[shadow.index].i * 9u + 8u];
@@ -812,8 +938,15 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
           blocker < 1.8,
         );
     }
+
     let facing = max(nl, 0.);
+
+    // Model a thin petal as a two-sided sheet. Positive cosine lights the front.
+    // Negative cosine contributes filtered light from behind, with a larger
+    // transmission factor near the lip. This is a local approximation to
+    // scattering inside the tissue.
     var scatter = albedo * facing;
+
     if (petal) {
       scatter +=
         vec3f(.71, .69, .62) * max(-nl, 0.) * (.24 + .76 * thin) * albedo;
@@ -822,7 +955,9 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
       let transmittance = vec3f(.54, .66, .102) * sqrt(albedo) * max(-nl, 0.);
       scatter += transmittance * (.8 + .27 * noise(m.xy * 54.));
     }
+
     let ambient = vec3f(.026, .021, .018) * albedo;
+
     // Fresnel-weighted waxy cuticle reflecting the sky and broad window.
     var wax = vec3f(0);
     if (leaf) {
@@ -836,8 +971,10 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
       weight * (ambient
         + wax
         + sun * light * (scatter + select(sheen, 0., leaf)));
+
     // Cosine-weighted diffuse continuation, including pink interreflection.
     let r = disk();
+
     let tangent =
       normalize(
         cross(n, select(vec3f(0, 1, 0), vec3f(1, 0, 0), abs(n.y) > .95)),
@@ -849,6 +986,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
     weight *= min(albedo, vec3f(.91)) * .82;
     o = pos + ng * .00013;
   }
+
   return result;
 }
 
@@ -857,6 +995,7 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(cam.xy))) {
     return;
   }
+
   let index = id.y * u32(cam.x) + id.x;
   lightPhase = fract(cam.w * .381966 + hash(vec2f(id.xy)));
   seed = index * 1999993u + u32(cam.w) * 3644798167u;
@@ -864,6 +1003,10 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
     (vec2f(id.xy) + vec2f(random(), random()) - .5 * cam.xy)
       * vec2f(1, -1)
       / cam.z;
+
+  // Displace the origin and tilt the direction by matching amounts. Samples of
+  // the same pixel meet near local Z = 0.22. The smaller aperture in macro view
+  // keeps more of the flower centre in focus.
   let aperture = select(.0072, .0016, cam.z > min(cam.x, cam.y)) * disk();
   let distance = 6.4;
   let o = vec3f(p + aperture * (distance - .22), distance);
@@ -873,6 +1016,10 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
       radiance(pivot + rotate(o), rotate(normalize(vec3f(-aperture, -1.)))),
       1.,
     );
+
+  // One invocation owns this pixel for the entire dispatch. Successive dispatches
+  // run in order, so a plain addition is sufficient. The fourth component counts
+  // samples, including the early preview frames.
   accumulation[index] += sample;
 }
 
@@ -883,8 +1030,14 @@ fn display(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
   var value = max(sum.rgb / sum.a, vec3f(0));
   let corner = pixel.xy / cam.xy - .5;
   value *= 1. - .51 * dot(corner, corner);
+
+  // Average radiance in linear space before compressing highlights. The
+  // exponential shoulder leaves darker values unchanged and rolls bright window
+  // reflections toward white before display gamma.
   let excess = max(value - .61, vec3f(0));
   value = min(value, vec3f(.61)) + .399 * (1. - exp(-excess * 2.48));
+
   let rgb = pow(value, vec3f(1. / 2.2));
+
   return vec4f(rgb, 1.);
 }

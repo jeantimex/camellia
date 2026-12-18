@@ -10,7 +10,9 @@ import {
   mul,
   unit,
 } from "./sprig";
+
 const { PI, sin, cos, abs } = Math;
+
 export const petalGrid = { nx: 94, ny: 44 };
 
 export function garden(
@@ -22,11 +24,17 @@ export function garden(
 ) {
   let seed = 709;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+  // Build a pair of perpendicular directions around the axis. Switch the helper
+  // axis near vertical so the cross product stays long enough to normalize
+  // reliably.
   function basis(axis: Point) {
     const x = unit(cross(axis, abs(axis[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0]));
     const y = cross(axis, x);
+
     return (a: number) => add(mul(x, cos(a)), mul(y, sin(a)));
   }
+
   function twig(
     a: Point,
     b: Point,
@@ -50,8 +58,13 @@ export function garden(
       ),
     );
   }
+
   function branch(nodes: Point[], r: number) {
     const n = nodes.length - 1;
+
+    // Interpolate each branch segment with cubic Hermite basis functions.
+    // Differences between neighbouring nodes set the endpoint tangents, so a fork
+    // stays anchored at its node while the bark bends smoothly through it.
     const curve = (v: number) => {
       const i = Math.max(0, Math.min(n - 1, Math.floor(v * n))),
         t = v * n - i;
@@ -59,6 +72,7 @@ export function garden(
         b = nodes[i],
         c = nodes[i + 1],
         d = nodes[Math.min(n, i + 2)];
+
       return add(
         blend(b, c, t * t * (3 - 2 * t)),
         add(
@@ -72,6 +86,10 @@ export function garden(
       const x = unit(cross(tangent, [0, 0, 1])),
         y = cross(tangent, x);
       const theta = PI * u;
+
+      // At each integer value of n*v the sine vanishes, swelling the stem around
+      // a branch node. The angular waves below deform the actual silhouette, so
+      // bark irregularities remain visible in a cast shadow.
       const knot = 0.19 * Math.exp(-24 * sin(PI * n * v) ** 2);
       const radius =
         r *
@@ -81,13 +99,16 @@ export function garden(
           0.045 * sin(7 * theta + 23 * v) +
           0.039 * cos(11 * theta - v * n * 11) +
           0.032 * sin(52 * n * v + theta * 3));
+
       return add(
         curve(v),
         add(mul(x, radius * cos(theta)), mul(y, radius * sin(theta))),
       );
     });
+
     return nodes;
   }
+
   function leaf(
     node: Point,
     tip: Point,
@@ -103,9 +124,14 @@ export function garden(
       up = cross(dir, side);
     const base = blend(node, tip, 0.112);
     twig(node, base, 0.014, [0, 0.016, 0], 9.6);
+
     const phase = rand() * 6;
     sheet(42, 136, 2 + rand(), (u, t) => {
       const arc = Math.max(0, sin(PI * t));
+
+      // Rotate the cross-section about the midrib. Roll sets the overall facing,
+      // twist changes it along the length, and the small phase offset gives each
+      // leaf a slightly different bend.
       const a = roll + 0.48 * twist * (t - 0.44) + 0.059 * sin(6 * t + phase);
       const across = add(mul(side, cos(a)), mul(up, sin(a)));
       const normal = cross(dir, across);
@@ -113,6 +139,7 @@ export function garden(
         blend(base, tip, t),
         mul(add([0, arch, 0], mul(up, 0.13 * sin(phase))), arc),
       );
+
       const tipStart = 0.76 + 0.076 * sin(phase);
       const taper = Math.min(1, Math.max(0, (t - tipStart) / (1 - tipStart)));
       const width =
@@ -143,6 +170,7 @@ export function garden(
         0.031 * sin(22 * t + u * 4) * s ** 3 -
         0.024 * cos(veins) * s * (1 - s) +
         0.032 * Math.exp(-28 * s);
+
       return bladePoint(
         rib,
         dir,
@@ -158,11 +186,17 @@ export function garden(
       );
     });
   }
+
   // Instance the calibrated corolla, including individual anthers and grains.
   const coords = new Map<number, number>();
+
+  // Snapshot the source mesh before appending any copies or sepals. A loop
+  // bounded by the growing vertex array would duplicate the copies as well as the
+  // original.
   const stride = 9,
     count = vertices.length,
     indexCount = indices.length;
+
   function flower(
     center: Point,
     dir: Point,
@@ -174,11 +208,16 @@ export function garden(
       ray = basis(axis),
       x = ray(PI + roll),
       y = cross(axis, x);
+
+    // The source flower faces +Z. Map that axis to the new stem direction and
+    // rotate the other two axes by the requested roll. Translate and scale
+    // positions only. Normals need just the rotation.
     const orient = (k: number) =>
       add(
         add(mul(x, vertices[k]), mul(y, vertices[k + 1])),
         mul(axis, vertices[k + 2]),
       );
+
     if (!original) {
       const offset = vertices.length / stride;
       coords.set(offset, count / stride);
@@ -195,6 +234,7 @@ export function garden(
       }
       for (let i = 0; i < indexCount; i++) indices.push(offset + indices[i]);
     }
+
     const base = add(center, mul(axis, -0.39 * size));
     twig(
       base,
@@ -217,8 +257,10 @@ export function garden(
           ),
         );
       });
+
     return base;
   }
+
   function bud(node: Point, dir: Point, size: number) {
     const axis = unit(dir),
       ray = basis(axis);
@@ -243,6 +285,7 @@ export function garden(
         const r =
           0.38 * Math.max(0, sin(PI * t)) ** 0.69 +
           v * (0.018 + 0.009 * u + (green ? 0.05 : 0.004 * i));
+
         return add(node, mul(add(mul(axis, t), mul(ray(angle), r)), size));
       });
     }
@@ -277,6 +320,7 @@ export function garden(
   );
   branch([a[7], [-0.23, -0.22, -0.45], center], 0.041);
   const c = branch([a[6], [-0.62, -1.01, -0.29], [-1.1, -0.86, -0.18]], 0.028);
+
   // Offset the axillary buds from the leaf bases on short pedicels.
   const budLeft = add(c[2], [0.006, 0.126, 0.079]);
   const budRight = add(b[2], [0.08, 0.072, 0.122]);
@@ -304,6 +348,7 @@ export function garden(
   // Unfold individual photographed petals into a local frame on the table.
   // The broad end retains its scalloped outline, with the heel facing the stem.
   const drops: { start: number; source: number; length: number }[] = [];
+
   function fallen(
     index: number,
     x: number,
@@ -319,6 +364,7 @@ export function garden(
     const heading = Math.atan2(ty - by, tx - bx);
     const reach = Math.hypot(tx - bx, ty - by);
     const { nx, ny } = petalGrid;
+
     function surface(u: number, v: number): Point {
       const [px, py] = petalPoint(index, u, v);
       const run = (px - bx) * cos(heading) + (py - by) * sin(heading);
@@ -328,6 +374,7 @@ export function garden(
       const t = run / reach;
       const edge = Math.max(0, (t - 0.59) / 0.41);
       const flank = Math.max(0, (abs(s) - 0.46) / 0.54);
+
       // Keep a broad contact patch; turn only the unsupported rim and one shoulder.
       const fold = turn * flank ** 2 * (s > 0 ? 1 : 0.23);
       const ripple =
@@ -343,6 +390,7 @@ export function garden(
         0.054 * Math.max(0, 1 - 4 * t) ** 2;
       const side = span * 1.12 - 0.39 * abs(fold) * Math.sign(s);
       const long = along - 0.4 * abs(lip) * edge ** 3;
+
       return [
         x + scale * (long * cos(angle) - side * sin(angle)),
         scale * height,
@@ -362,9 +410,11 @@ export function garden(
       const p = surface(u, v);
       const h = p[1] - low;
       p[1] = -4.5498 + (h * h) / (h + 0.029);
+
       return p;
     });
   }
+
   fallen(7, -1.87, 0.03, -2.68, 1.13, 0.055, 0.076, 0.14);
   fallen(10, -1.06, 1.05, -1.94, 1.21, 0.088, 0.174, 0.086);
   fallen(9, -0.05, 2.14, 2.52, 1.16, -0.054, 0.049, -0.046);
@@ -372,6 +422,10 @@ export function garden(
 
   // Keep the reference veins in local petal coordinates on each copy.
   coords.set(0, count / stride);
+
+  // Each vec4 becomes correction in flower.wgsl. XY addresses the source bloom
+  // before rotation, Z blends between measured and local relief, and W adds a
+  // small brightness variation independent of the chosen flower colour.
   const uv = new Float32Array((vertices.length / stride) * 4);
   for (const [offset, length] of coords) {
     for (let i = 0; i < length; i++) {
@@ -382,8 +436,13 @@ export function garden(
         calibration[i * 4 + 1] + 0.5 * calibration[i * 4 + 2];
     }
   }
+
   for (const { start, source, length } of drops) {
+    // A fallen petal has the same row and column order as its source grid.
+    // Copying by vertex index preserves the veins even after flattening and
+    // rotating the sheet onto the table.
     uv.copyWithin(start * 4, source * 4, (source + length) * 4);
   }
+
   return uv;
 }
