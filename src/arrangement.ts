@@ -367,28 +367,55 @@ export function buildArrangement(
 
     function surface(u: number, v: number): Point {
       const [px, py] = petalPoint(index, u, v);
-      const run = (px - bx) * cos(heading) + (py - by) * sin(heading);
-      const span = (py - by) * cos(heading) - (px - bx) * sin(heading);
+      const rawRun = (px - bx) * cos(heading) + (py - by) * sin(heading);
+      const rawSpan = (py - by) * cos(heading) - (px - bx) * sin(heading);
+
+      // On the bloom the neighbouring petals hide two straight seams at the
+      // base. Continue the rim around those seams with an oval arc. Both sides
+      // meet with a horizontal tangent at the heel, even on a curled petal.
+      const radius = 0.5 * reach;
+      const width = 0.38 + 0.02 * sin(index);
+      const r = 0.008 + 0.992 * v;
+      const arc = 2.1;
+      const heel = (PI - arc) * r;
+      const ovalRun = radius * (1 - cos(heel) + r * (cos(arc * u) - cos(arc)));
+      const ovalSpan =
+        -width * (u * sin(heel) + r * (sin(arc * u) - u * sin(arc)));
+
+      // Fade back into the photographed scallops without a kink at either
+      // shoulder. The original grid still carries the vein texture.
+      const weight = Math.min(1, (1 - abs(u)) / 0.48);
+      const shape = 0.78 * v * weight * weight * (3 - 2 * weight);
+      const run = ovalRun + shape * (rawRun - ovalRun);
+      // Narrow the attachment end while keeping the upper blade broad.
+      const taper = Math.max(0, 1 - run / (0.66 * reach));
+      const span =
+        (ovalSpan + shape * (rawSpan - ovalSpan)) *
+        (1 - (0.45 + 0.08 * cos(index)) * taper ** 2);
       const along = run - 0.47 * reach;
       const s = span / 0.41;
       const t = run / reach;
       const edge = Math.max(0, (t - 0.59) / 0.41);
-      const flank = Math.max(0, (abs(s) - 0.46) / 0.54);
+      const flank = Math.max(0, (abs(s) - 0.29) / 0.71);
 
-      // Keep a broad contact patch; turn only the unsupported rim and one shoulder.
-      const fold = turn * flank ** 2 * (s > 0 ? 1 : 0.23);
+      // Twist the cup along the midrib. The sign of turn picks the raised
+      // shoulder, while a negative cup rests upside down on its margins.
+      const fold =
+        Math.sign(cup) * abs(turn) * flank ** 2 * (s * turn > 0 ? 1 : 0.18);
+      const twist = turn * s * (t - 0.43);
       const ripple =
         0.018 * sin(7 * s + index + 3 * t) +
         0.009 * sin(14 * s - 2 * t) +
         0.004 * cos(29 * u);
       const height =
-        cup * (s * s + 0.65 * (t - 0.36) ** 2) +
+        cup * (s * s + 1.8 * (t - 0.43) ** 2) +
         fold +
+        twist +
         lip * edge ** 2 +
         ripple * v * v +
         0.023 * sin(index + 4 * t) * s +
-        0.054 * Math.max(0, 1 - 4 * t) ** 2;
-      const side = span * 1.12 - 0.39 * abs(fold) * Math.sign(s);
+        0.085 * Math.max(0, 1 - 3 * t) ** 2;
+      const side = span * 1.12 - 0.34 * abs(fold) * Math.sign(s);
       const long = along - 0.4 * abs(lip) * edge ** 3;
 
       return [
@@ -415,10 +442,10 @@ export function buildArrangement(
     });
   }
 
-  fallen(7, -1.87, 0.03, -2.68, 1.13, 0.055, 0.076, 0.14);
-  fallen(10, -1.06, 1.05, -1.94, 1.21, 0.088, 0.174, 0.086);
-  fallen(9, -0.05, 2.14, 2.52, 1.16, -0.054, 0.049, -0.046);
-  fallen(1, 2.12, -0.02, -2.17, 0.985, 0.044, 0.068, 0.072);
+  fallen(7, -1.87, 0.03, -2.68, 1.13, 0.16, -0.18, 0.14);
+  fallen(10, -1.06, 1.05, -1.94, 1.21, 0.22, 0.21, 0.06);
+  fallen(9, -0.05, 2.14, 2.52, 1.16, -0.16, 0.065, -0.075);
+  fallen(1, 2.12, -0.02, -2.17, 0.985, 0.17, -0.125, 0.12);
 
   // Keep the reference veins in local petal coordinates on each copy.
   coords.set(0, count / stride);

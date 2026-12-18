@@ -62,6 +62,9 @@ age.onclick = () => {
 
 syncPalette();
 
+document.querySelector<HTMLButtonElement>("#exit-macro")!.onclick = () =>
+  setMacro(false);
+
 export function setMacro(enabled: boolean) {
   document.body.classList.toggle("macro", enabled);
   window.dispatchEvent(new Event("magnification"));

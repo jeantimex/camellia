@@ -1,6 +1,7 @@
 import "./guide";
 import { appearance } from "./views";
 import fitURL from "./fit.json?url";
+import binary from "./binary.wgsl?raw";
 import code from "./flower.wgsl?raw";
 import { model } from "./model";
 import { buildBVH } from "./bvh";
@@ -12,7 +13,32 @@ async function start() {
       "WebGPU is unavailable. Use a WebGPU browser with hardware acceleration on localhost or HTTPS.",
     );
 
-  const device = await adapter.requestDevice();
+  const requested = new URLSearchParams(location.search).get("bvh") === "wide";
+  if (requested && adapter.features.has("subgroups")) {
+    let experimental: GPUDevice | undefined;
+    try {
+      experimental = await adapter.requestDevice({
+        requiredFeatures: ["subgroups"],
+      });
+      const wide = await import("./wide");
+      await renderScene(experimental, wide);
+      return;
+    } catch (error) {
+      experimental?.destroy();
+      console.warn("Wide BVH unavailable, using the binary renderer.", error);
+      // A WebGPU adapter can issue a device only once.
+      const fallback = await navigator.gpu.requestAdapter();
+      if (!fallback) throw error;
+      await renderScene(await fallback.requestDevice());
+      return;
+    }
+  }
+  await renderScene(await adapter.requestDevice());
+}
+
+type WideBVH = typeof import("./wide");
+
+async function renderScene(device: GPUDevice, wide?: WideBVH) {
   device.addEventListener("uncapturederror", (event) => {
     console.error(event.error.message);
   });
@@ -22,7 +48,11 @@ async function start() {
   const format = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format });
 
-  const module = device.createShaderModule({ code });
+  // Both backends implement intersect() and fetchFace(). The camera,
+  // materials, lighting and sampling sequence are shared by both paths.
+  const module = device.createShaderModule({
+    code: (wide?.shader ?? binary) + "\n" + code,
+  });
 
   // Start pipeline compilation before requesting the texture maps. The three
   // entry points share a module, but each automatic layout exposes only the
@@ -67,16 +97,25 @@ async function start() {
     return atlas.createView();
   }
 
-  const [veins, sprigMap, fit] = await Promise.all([
-    texture(new URL("./veins.webp", import.meta.url)),
-    texture(new URL("./sprig.webp", import.meta.url)),
-    fetch(fitURL).then((response) => response.json()),
-  ]);
+  // The mesh depends on the calibration file alone. Build it while the GPU
+  // compiles both the rendering kernels and the optional H-PLOC builder.
+  const [trace, display, light, buildWide, veins, sprigMap, mesh] =
+    await Promise.all([
+      tracePromise,
+      displayPromise,
+      lightPromise,
+      wide?.prepare(device),
+      texture(new URL("./veins.webp", import.meta.url)),
+      texture(new URL("./sprig.webp", import.meta.url)),
+      fetch(fitURL)
+        .then((response) => response.json())
+        .then(model),
+    ]);
 
   // Copy bytes to preserve the mixed float and integer fields packed by buildBVH.
   // Converting each element numerically could change the bits read by the shader
   // as node links or vertex indices.
-  function upload(data: Float32Array) {
+  function upload(data: Float32Array | Uint32Array) {
     const buffer = device.createBuffer({
       size: data.byteLength,
       usage: GPUBufferUsage.STORAGE,
@@ -119,9 +158,13 @@ async function start() {
   };
   const isCloseup = () => document.body.classList.contains("macro");
 
+  // Negative pitch lifts the camera above the pivot. Stop at the zenith
+  // so dragging farther cannot flip the scene or reverse the orbit.
+  const initialPitch = -0.285;
   let orbit = 0,
     detailYaw = 0,
-    pitch = 0;
+    detailPitch = 0,
+    pitch = initialPitch;
   let drag:
     | { x: number; y: number; yaw: number; pitch: number; id: number }
     | undefined;
@@ -131,26 +174,37 @@ async function start() {
     magFilter: "linear",
   });
 
-  // Bindings 1..3 are shared by the camera rays and the sunlight pass.
-  // Keep their order in sync with the storage declarations in flower.wgsl.
-  function makeScene() {
-    const { vertices, indices, localCoords } = model(fit);
+  function binaryGeometry(vertices: Float32Array, indices: Uint32Array) {
     const { faces, nodes } = buildBVH(vertices, indices);
-    const geometry = [upload(nodes), upload(faces), upload(vertices)];
+    return [
+      { binding: 1, resource: upload(nodes) },
+      { binding: 2, resource: upload(faces) },
+    ];
+  }
+
+  async function makeScene() {
+    const { vertices, indices, localCoords } = mesh;
+    const geometry: GPUBindGroupEntry[] = buildWide
+      ? [
+          ...(await buildWide(vertices, indices)),
+          { binding: 8, resource: upload(indices) },
+        ]
+      : binaryGeometry(vertices, indices);
+    geometry.push({ binding: 3, resource: upload(vertices) });
 
     // The window and bottle are fixed in world space. Reuse the light map
     // through camera moves, resizes and changes of magnification.
     const lightBind = device.createBindGroup({
       layout: light.getBindGroupLayout(0),
       entries: [
-        ...geometry.map((resource, i) => ({ binding: i + 1, resource })),
+        ...geometry,
         { binding: 13, resource: caustics },
         { binding: 14, resource: petals },
       ],
     });
 
     return {
-      scene: [camera, ...geometry, sprigMap, sampler],
+      geometry,
       uploadPigment: upload(localCoords),
       lightBind,
     };
@@ -171,13 +225,8 @@ async function start() {
     device.queue.submit([encoder.finish()]);
   }
 
-  const [trace, display, light] = await Promise.all([
-    tracePromise,
-    displayPromise,
-    lightPromise,
-  ]);
-
-  const { scene, uploadPigment, lightBind } = makeScene();
+  const { geometry, uploadPigment, lightBind } = await makeScene();
+  canvas.dataset.bvh = wide ? "wide" : "binary";
 
   // A camera change can arrive while a submitted batch is still running.
   // Each render owns its accumulation buffer. Only the newest generation
@@ -222,12 +271,19 @@ async function start() {
     // Keep breathing room above the flowers and below the fallen petals.
     const usableHeight =
       height * Math.max(0.66, Math.min(1, 1.08 - 130 / innerHeight));
-    const inclination = closeup ? pitch : -0.285 + pitch * 0.39;
+    const inclination = closeup ? detailPitch : pitch;
+
+    // At steep angles the front petals project lower than the vase. Ease
+    // the framing upward as we leave the default view to clear the toolbar.
+    const t = closeup
+      ? 0
+      : Math.min(1, Math.max(0, (initialPitch - pitch) / 0.53));
+    const overhead = t * t * (3 - 2 * t);
 
     device.queue.writeBuffer(
       frame.buffer,
       0,
-      new Float32Array([closeup ? 0 : 0.46, closeup ? 0 : -1.89, 0, 0]),
+      new Float32Array([closeup ? 0 : 0.46, closeup ? 0 : -1.89, overhead, 0]),
     );
 
     device.queue.writeBuffer(
@@ -251,7 +307,11 @@ async function start() {
     const bind = device.createBindGroup({
       layout: trace.getBindGroupLayout(0),
       entries: [
-        ...[...scene, sum].map((resource, binding) => ({ binding, resource })),
+        { binding: 0, resource: camera },
+        ...geometry,
+        { binding: 4, resource: sprigMap },
+        { binding: 5, resource: sampler },
+        { binding: 6, resource: sum },
         { binding: 9, resource: uploadPigment },
         { binding: 10, resource: veins },
         { binding: 11, resource: tilt },
@@ -286,7 +346,7 @@ async function start() {
           height,
           closeup
             ? Math.min(width, height) * 0.397 * zoom
-            : Math.min(width / 6.82, usableHeight / 8.38),
+            : Math.min(width / 6.82, usableHeight / (8.38 + 0.45 * overhead)),
           sample,
         ]),
       );
@@ -345,7 +405,13 @@ async function start() {
     if (e.button !== 0 || drag) return;
     canvas.setPointerCapture(e.pointerId);
     const yaw = isCloseup() ? detailYaw : orbit;
-    drag = { x: e.clientX, y: e.clientY, yaw, pitch, id: e.pointerId };
+    drag = {
+      x: e.clientX,
+      y: e.clientY,
+      yaw,
+      pitch: isCloseup() ? detailPitch : pitch,
+      id: e.pointerId,
+    };
   };
 
   canvas.onpointermove = (e) => {
@@ -356,11 +422,20 @@ async function start() {
     // and preserve the wide view's orbit.
     const rate = 0.9 / Math.min(canvas.clientWidth, canvas.clientHeight);
     const dx = e.clientX - drag.x;
-    if (isCloseup()) detailYaw = limit(drag.yaw - dx * rate);
-    else
+    const dy = e.clientY - drag.y;
+    if (isCloseup()) {
+      detailYaw = limit(drag.yaw - dx * rate);
+      detailPitch = limit(drag.pitch - dy * rate);
+    } else {
       orbit =
         (drag.yaw - (dx * 2 * Math.PI) / canvas.clientWidth) % (2 * Math.PI);
-    pitch = limit(drag.pitch - (e.clientY - drag.y) * rate);
+      // A downward sweep over two thirds of the viewport reaches overhead.
+      // Keep the shallow end above the tabletop as in the initial view.
+      pitch = Math.max(
+        -Math.PI / 2,
+        Math.min(-0.17, drag.pitch - (2 * dy) / canvas.clientHeight),
+      );
+    }
 
     if (!pending)
       pending = requestAnimationFrame(() => {
@@ -381,7 +456,8 @@ async function start() {
     drag = undefined;
     cancelAnimationFrame(pending);
     pending = 0;
-    pitch = detailYaw = orbit = 0;
+    pitch = initialPitch;
+    detailPitch = detailYaw = orbit = 0;
     redraw();
   };
 

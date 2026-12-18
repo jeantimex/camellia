@@ -3,13 +3,6 @@
 // display must use the same row stride.
 @group(0) @binding(0) var<uniform> cam: vec4f;
 
-struct Node {
-  lo: vec3f,
-  link: u32,
-  hi: vec3f,
-  count: u32,
-}
-
 struct Face {
   a: vec3f,
   i: u32,
@@ -19,8 +12,6 @@ struct Face {
   k: u32,
 }
 
-@group(0) @binding(1) var<storage, read> nodes: array<Node>;
-@group(0) @binding(2) var<storage, read> faces: array<Face>;
 @group(0) @binding(3) var<storage, read> vertices: array<f32>;
 @group(0) @binding(6) var<storage, read_write> accumulation: array<vec4f>;
 @group(0) @binding(7) var<storage, read> image: array<vec4f>;
@@ -59,75 +50,6 @@ struct Hit {
   distance: f32,
   index: u32,
   uv: vec2f,
-}
-
-// Internal nodes point past their subtree. Leaves use the same link
-// field for the first triangle. Even shadow rays need the nearest hit:
-// glass, petals and opaque leaves transmit different amounts of light.
-fn intersect(o: vec3f, d: vec3f) -> Hit {
-  var hit = Hit(10., 0u, vec2f(0));
-
-  // Reuse the inverse direction across all boxes. A small substitute for a
-  // parallel component avoids zero times infinity at a box face.
-  let inv = 1. / select(d, vec3f(1e-9), abs(d) < vec3f(1e-9));
-  var i = 0u;
-  let end = nodes[0].link;
-
-  while (i < end) {
-    let node = nodes[i];
-    let a = (node.lo - o) * inv;
-    let b = (node.hi - o) * inv;
-    let l = min(a, b);
-    let h = max(a, b);
-
-    // Intersect the three slab intervals with the usable ray segment.
-    // A box beyond the closest known surface cannot improve the hit.
-    let inside =
-      max(max(l.x, l.y), max(l.z, .00006)) <= min(
-        min(h.x, h.y),
-        min(h.z, hit.distance),
-      );
-
-    if (node.count == 0u) {
-      i = select(node.link, i + 1u, inside);
-      continue;
-    }
-    i++;
-    if (!inside) {
-      continue;
-    }
-
-    for (var t = node.link; t < node.link + node.count; t++) {
-      let tri = faces[t];
-
-      // Moller-Trumbore solves for distance and two barycentric weights. Accept
-      // both determinant signs so a petal can be hit from either side. Only
-      // nearly parallel rays are discarded here.
-      let p = cross(d, tri.f);
-      let det = dot(tri.e, p);
-      if (abs(det) < 1e-12) {
-        continue;
-      }
-
-      let delta = o - tri.a;
-      let u = dot(delta, p) / det;
-      let q = cross(delta, tri.e);
-      let v = dot(d, q) / det;
-
-      let dist = dot(tri.f, q) / det;
-      if
-        (u >= 0.
-          && v >= 0.
-          && u + v <= 1.
-          && dist > .00006
-          && dist < hit.distance)
-      {
-        hit = Hit(dist, t, vec2f(u, v));
-      }
-    }
-  }
-
-  return hit;
 }
 
 fn readVertex(i: u32) -> vec3f {
@@ -421,7 +343,7 @@ fn traceCaustics(@builtin(global_invocation_id) id: vec3u) {
       return;
     }
 
-    let f = faces[hit.index];
+    let f = fetchFace(hit.index);
     let material = vertices[f.i * 9u + 8u];
 
     let pos = o + d * hit.distance;
@@ -491,14 +413,33 @@ fn tabletop(pos: vec3f) -> vec3f {
   let ray = select(windowSample() - pos, directRay(), direct);
   let l = normalize(ray);
 
-  let hit = intersect(pos + .0002 * vec3f(0, 1, 0), l);
+  // Resolve the full path to the light behind any fallen petals. Stopping
+  // at the first petal would cut bright holes in the branch's shadow.
+  let origin = pos + vec3f(0., .00008, 0.);
+  var travel = 0.;
   var lit = 1.;
-  if (hit.distance < min(10., length(ray))) {
-    let material = vertices[faces[hit.index].i * 9u + 8u];
-    lit = select(.022, select(.095, .62, petals.y > 0.), material < 1.8);
-    if (material > 10.) {
-      lit = select(.57, 0., direct);
+  var nearShade = 1.;
+  for (var layer = 0; layer < 5; layer++) {
+    let hit = intersect(origin + travel * l, l);
+    travel += hit.distance;
+    if (travel >= min(10., length(ray))) {
+      break;
     }
+    let material = vertices[fetchFace(hit.index).i * 9u + 8u];
+    if (material > 1.3 && material < 1.5) {
+      // The broad window already provides soft visibility. For the sun,
+      // account for the petal only in the scattered sample below.
+      if (!direct) {
+        lit *= select(.52, .74, petals.y > 0.);
+      }
+      travel += .0002;
+      continue;
+    }
+    let through =
+      select(.022, select(.095, .62, petals.y > 0.), material < 1.8);
+    lit *= select(through, select(.57, 0., direct), material > 10.);
+    nearShade = 1. - .62 * exp(-travel * 14.);
+    break;
   }
   let contact =
     1. - .55 * exp(-pow(abs(r - .69) * 16., 2.)) - .26 * exp(-r * r * 2.);
@@ -516,7 +457,26 @@ fn tabletop(pos: vec3f) -> vec3f {
   let diffuse = vec3f(.141, .112, .095) + light * l.y * lit + focused;
   let polish = .038 * exp(-.21 * abs(q.x + 2.)) * lit;
 
-  let nearShade = 1. - .62 * exp(-hit.distance * 14.);
+  // Cosine-weighted room light reaches under a raised rim from many angles.
+  // Bias the sun samples toward the shaft to approximate diffusion through
+  // thin tissue. A higher rim then casts a wider penumbra on the wood.
+  if (r < 4.2) {
+    let u = disk();
+    let up = vec3f(u.x, sqrt(max(0., 1. - dot(u, u))), u.y);
+    let scattered = select(up, normalize(up + 1.45 * sunDir), direct);
+    let nearby = intersect(origin, scattered);
+    if (nearby.distance < .52) {
+      let m = vertices[fetchFace(nearby.index).i * 9u + 8u];
+      if (m > 1.3 && m < 1.5) {
+        nearShade *=
+          1. - select(.82, .26, petals.y > 0.) * (1. - smoothstep(
+            0.,
+            .52,
+            nearby.distance,
+          ));
+      }
+    }
+  }
 
   return nearShade * contact * (oak * diffuse + polish);
 }
@@ -618,7 +578,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
 
     let pos = o + hit.distance * d;
 
-    let f = faces[hit.index];
+    let f = fetchFace(hit.index);
     let m = interpolate(f, hit.uv, 6u);
 
     let face = normalize(cross(f.e, f.f));
@@ -930,7 +890,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
 
     var sun = vec3f(1.);
     if (shadow.distance < min(10., length(ray))) {
-      let blocker = vertices[faces[shadow.index].i * 9u + 8u];
+      let blocker = vertices[fetchFace(shadow.index).i * 9u + 8u];
       sun =
         select(
           vec3f(.015),
@@ -1008,8 +968,11 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
   // the same pixel meet near local Z = 0.22. The smaller aperture in macro view
   // keeps more of the flower centre in focus.
   let aperture = select(.0072, .0016, cam.z > min(cam.x, cam.y)) * disk();
-  let distance = 6.4;
-  let o = vec3f(p + aperture * (distance - .22), distance);
+  // Sliding the orthographic origin forward keeps the far side of the
+  // tabletop inside the 10-unit ray limit without changing magnification.
+  let distance = 6.4 - frame.z;
+  let o =
+    vec3f(p - vec2f(0., .53 * frame.z) + aperture * (distance - .22), distance);
   let pivot = vec3f(frame.xy, .0);
   let sample =
     vec4f(

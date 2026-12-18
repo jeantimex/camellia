@@ -23,21 +23,44 @@ canvas:active {
   cursor: grabbing;
 }
 
-.palette {
-  --size: clamp(36px, 12vw, 42px);
+.palette,
+#exit-macro {
   position: absolute;
-  left: 50%;
-  bottom: max(18px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  display: flex;
   align-items: center;
-  padding: 5px 8px;
   border-radius: 40px;
   background: #191b19a8;
   backdrop-filter: blur(18px);
   box-shadow:
     inset 0 0 0 1px #ffffff29,
     0 5px 20px #100c0821;
+}
+#exit-macro {
+  display: none;
+  top: max(18px, env(safe-area-inset-top));
+  right: max(18px, env(safe-area-inset-right));
+  gap: 12px;
+  height: 44px;
+  padding: 0 14px 0 17px;
+  border: none;
+  color: inherit;
+  font:
+    600 15px system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+.macro #exit-macro {
+  display: flex;
+}
+#exit-macro:hover {
+  background: #191b19ce;
+}
+.palette {
+  --size: clamp(36px, 12vw, 42px);
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  padding: 5px 8px;
 }
 .choices {
   display: flex;
@@ -62,6 +85,7 @@ canvas:active {
   background: transparent;
   cursor: pointer;
 }
+#exit-macro:focus-visible,
 .palette button:focus-visible {
   outline: 2px solid white;
 }

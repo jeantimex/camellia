@@ -14,7 +14,8 @@
     "test": "npm run clearance && npm run palette && npm run views && npm run tilt",
     "deploy": "npm run build -- --base=/camellia/ && gh-pages -d dist --nojekyll",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "test:wide": "npm run build -- --base=/camellia/ && node tests/wide.mjs"
   },
   "type": "module",
   "devDependencies": {
@@ -26,5 +27,8 @@
     "typescript": "^7.1.2",
     "vite": "^8.4.4"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "@pmndrs/bvh": "0.1.5"
+  }
 }

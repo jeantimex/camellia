@@ -28,6 +28,12 @@ The renderer uses two material maps. The shader blends the measured relief in **
 4. **Dielectrics.** The vase models separate air, glass and water interfaces. The refractive indices are 1.515 for glass and 1.333 for water. Glass petals approximate the exit surface analytically to avoid a second mesh.
 5. **Accumulation.** [main.ts](src/main.ts) renders a reduced-resolution three-sample preview during interaction. At rest, it accumulates 192 samples per pixel in a floating-point buffer. The display pass averages the samples, compresses highlights and applies gamma correction.
 
+## Experimental traversal
+
+Append `?bvh=wide` to the scene URL to load the experimental [@pmndrs/bvh](https://github.com/pmndrs/bvh) backend. It builds a hierarchy on the GPU using H-PLOC and packs it into compressed eight-way nodes (CWBVH8). Both implementations share the same shading and camera code. The wide path reconstructs triangle edges from the original vertex indices after a hit.
+
+The default binary path avoids loading the extra JavaScript and compiling the GPU builder. Browsers without WebGPU subgroups also use this path. The canvas `data-bvh` attribute reports the active backend.
+
 ## License
 
 [MIT](LICENSE)

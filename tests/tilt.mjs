@@ -35,6 +35,27 @@ try {
     const shot = await read(name);
     assert.equal(before.equals(shot), name === "full-turn", name);
   }
+  // The overhead stop must hold through another drag and a trip to macro mode.
+  async function lookDown(name) {
+    await page.mouse.move(390, 70);
+    await page.mouse.down();
+    await page.mouse.move(390, 535, { steps: 5 });
+    await page.mouse.up();
+    return read(name);
+  }
+  const top = await lookDown("overhead");
+  assert(!before.equals(top));
+  assert(top.equals(await lookDown("overhead-limit")));
+  const exit = page.getByRole("button", { name: "Exit 4× close-up" });
+  assert(await exit.isHidden());
+  await page.keyboard.press("z");
+  assert(!top.equals(await read("macro-from-above")));
+  await exit.click();
+  assert(await exit.isHidden());
+  assert(top.equals(await read("restored-above")));
+  await page.mouse.dblclick(455, 300);
+  assert(before.equals(await read("front")));
+
   const positions = [
     ["left", -175, -87],
     ["right", 175, 87],
