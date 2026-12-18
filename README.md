@@ -2,7 +2,9 @@
 
 [Live WebGPU scene](https://jeantimex.github.io/camellia/)
 
-A progressive path tracer for a still life of three camellias in a water-filled glass vase. TypeScript generates the geometry and builds the acceleration structure. WGSL compute passes trace camera and light paths. The renderer uses the browser's WebGPU API directly.
+A progressive path tracer for a still life of three camellias in a water-filled glass vase. TypeScript generates the geometry. WGSL compute passes trace camera and light paths using the browser's WebGPU API directly.
+
+To accelerate ray intersections, the default renderer builds a binary bounding volume hierarchy (BVH) in TypeScript. The [experimental GPU renderer](https://jeantimex.github.io/camellia/?bvh=wide) uses [@pmndrs/bvh](https://github.com/pmndrs/bvh) to build and traverse a compressed eight-way BVH on the GPU.
 
 ![White camellias and fallen petals beside a glass vase in window light](docs/camellia.jpg)
 
@@ -48,7 +50,7 @@ Once the camera settles, the display pass attenuates sunlit surfaces, focused su
 4. **Dielectrics.** The vase models separate air, glass and water interfaces. The refractive indices are 1.515 for glass and 1.333 for water. Glass petals approximate the exit surface analytically to avoid a second mesh.
 5. **Accumulation.** [main.ts](src/main.ts) renders a reduced-resolution three-sample preview during interaction. At rest, it accumulates 192 samples per pixel in a floating-point buffer. After 32 samples, the display pass gradually introduces lens glow by gathering bright pixels along a rotated spiral. It then compresses highlights and applies gamma correction.
 
-## Experimental traversal
+## Experimental traversal with @pmndrs/bvh
 
 Append `?bvh=wide` to the scene URL to load the experimental [@pmndrs/bvh](https://github.com/pmndrs/bvh) backend. It builds a hierarchy on the GPU using H-PLOC and packs it into compressed eight-way nodes (CWBVH8). Both implementations share the same shading and camera code. The wide path reconstructs triangle edges from the original vertex indices after a hit.
 
