@@ -201,6 +201,7 @@ const windowHalf = vec2f(3.8, 2.56);
 
 // High light through the upper panes projects the flowers beside the vase.
 const sunDir = vec3f(-.452, 1., -.51);
+const sunlight = vec3f(1.58, 1.18, .78);
 
 fn shafts(p: vec3f) -> f32 {
   let pane = p.xz + (2.8 - p.y) * sunDir.xz;
@@ -212,7 +213,7 @@ fn shafts(p: vec3f) -> f32 {
       2.45,
       abs(z),
     ));
-  let gauze = .52 + .42 * smoothstep(-.5, .75, sin(x * 2.9 + .21));
+  let gauze = .42 + .56 * smoothstep(-.65, .78, sin(x * 2.9 + .21));
 
   return sky * gauze;
 }
@@ -223,7 +224,7 @@ fn directRay() -> vec3f {
 }
 
 fn sunColor(p: vec3f) -> vec3f {
-  return shafts(p) * vec3f(1.16, .892, .604);
+  return shafts(p) * sunlight;
 }
 
 fn windowSample() -> vec3f {
@@ -259,8 +260,16 @@ fn roomWall(p: vec2f) -> vec3f {
   let spill = exp(-.055 * dot(p - vec2f(-3., .62), p - vec2f(-3., .62)));
   let plaster = .96 + .054 * noise(p * 1.4) + .018 * noise(p * 18.);
 
+  // A sloping band of sun spills past the curtain onto the cool plaster.
+  // Blur the two edges separately to keep the distant wall out of focus.
+  let band = p.y + 1.22 * p.x + 1.9;
+  let wash = smoothstep(-2.4, .2, band) * (1. - smoothstep(.5, 3.7, band));
   let wall =
-    mix(vec3f(.037, .034, .03), vec3f(.234, .214, .181), spill) * plaster;
+    (mix(
+      vec3f(.019, .025, .032),
+      vec3f(.134, .151, .158),
+      spill,
+    ) + sunlight * (.17 * wash * spill)) * plaster;
   let x = p.x + .025 * p.y + .042 * noise(p * .72);
   let folds =
     .62
@@ -277,7 +286,7 @@ fn roomWall(p: vec2f) -> vec3f {
 fn windowIrradiance(ray: vec3f) -> vec3f {
   let r2 = dot(ray, ray);
   return
-    vec3f(.966, .986, 1.) * clamp(-ray.x * 42. / (r2 * sqrt(r2)), 0., 1.28);
+    vec3f(.84, .94, 1.06) * clamp(-ray.x * 42. / (r2 * sqrt(r2)), 0., 1.28);
 }
 
 // Stratify light selection over the accumulated samples independently per pixel.
@@ -452,9 +461,8 @@ fn tabletop(pos: vec3f) -> vec3f {
       + .11 * noise(q * 134.);
   let oak = vec3f(.43, .244, .123) * grain;
   let light = select(windowIrradiance(ray) / .66, sunColor(pos) / .34, direct);
-  let focused =
-    causticLight(pos) * normalize(sunDir).y * vec3f(1.16, .892, .604);
-  let diffuse = vec3f(.141, .112, .095) + light * l.y * lit + focused;
+  let focused = causticLight(pos) * normalize(sunDir).y * sunlight;
+  let diffuse = vec3f(.099, .088, .085) + light * l.y * lit + focused;
   let polish = .038 * exp(-.21 * abs(q.x + 2.)) * lit;
 
   // Cosine-weighted room light reaches under a raised rim from many angles.
@@ -542,7 +550,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
       // Single scattering by fine dust along the visible length of the camera ray.
       let span = min(hit.distance, 7.);
       let air = o + d * span * random();
-      let haze = span * .004 * shafts(air) * exp(-.21 * (air.x + 3.));
+      let haze = span * .007 * shafts(air) * exp(-.21 * (air.x + 3.));
       result += vec3f(1., .82, .54) * haze;
     }
 
@@ -916,7 +924,13 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
       scatter += transmittance * (.8 + .27 * noise(m.xy * 54.));
     }
 
-    let ambient = vec3f(.026, .021, .018) * albedo;
+    // Warm reflected light from the oak below, cool skylight above.
+    let ambient =
+      mix(
+        vec3f(.029, .017, .011),
+        vec3f(.017, .024, .034),
+        .5 + .5 * n.y,
+      ) * albedo;
 
     // Fresnel-weighted waxy cuticle reflecting the sky and broad window.
     var wax = vec3f(0);
@@ -986,19 +1000,43 @@ fn trace(@builtin(global_invocation_id) id: vec3u) {
   accumulation[index] += sample;
 }
 
+// Gather only bright linear radiance for a faint lens glow. Rotate the
+// spiral per pixel to avoid rings around the glass and keep its radius
+// proportional to the viewport. The primary image stays sharp.
+fn glow(pixel: vec2f) -> vec3f {
+  let phase = hash(pixel) * 6.283185;
+  var axis = vec2f(cos(phase), sin(phase));
+  var halo = vec3f(0.);
+  for (var i = 0; i < 16; i++) {
+    let radius = (f32(i) + .5) * .00165 * min(cam.x, cam.y);
+    let at = vec2u(clamp(pixel + radius * axis, vec2f(0.), cam.xy - 1.));
+    let tap = image[at.y * u32(cam.x) + at.x];
+    let color = min(tap.rgb / max(1., tap.a), vec3f(3.));
+    halo += color * smoothstep(.52, 1.5, dot(color, vec3f(.213, .715, .072)));
+    axis = -.737369 * axis + .67549 * vec2f(-axis.y, axis.x);
+  }
+  return halo / 16.;
+}
+
 @fragment
 fn display(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
   let index = u32(pixel.y) * u32(cam.x) + u32(pixel.x);
   let sum = image[index];
   var value = max(sum.rgb / sum.a, vec3f(0));
   let corner = pixel.xy / cam.xy - .5;
-  value *= 1. - .51 * dot(corner, corner);
+  // Ramp in diffusion as noise settles. Keep preview drags inexpensive.
+  if (sum.a > 32.) {
+    value += .085 * smoothstep(32., 96., sum.a) * glow(pixel.xy);
+  }
+  value *= 1. - .73 * dot(corner, corner);
+  value *=
+    mix(.78, 1.05, smoothstep(.01, .39, dot(value, vec3f(.213, .715, .072))));
 
   // Average radiance in linear space before compressing highlights. The
   // exponential shoulder leaves darker values unchanged and rolls bright window
   // reflections toward white before display gamma.
-  let excess = max(value - .61, vec3f(0));
-  value = min(value, vec3f(.61)) + .399 * (1. - exp(-excess * 2.48));
+  let excess = max(value - .47, vec3f(0));
+  value = min(value, vec3f(.47)) + .53 * (1. - exp(-excess / .53));
 
   let rgb = pow(value, vec3f(1. / 2.2));
 

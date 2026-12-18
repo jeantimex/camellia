@@ -24,9 +24,9 @@ The renderer uses two material maps. The shader blends the measured relief in **
 
 1. **Traversal.** [bvh.ts](src/bvh.ts) packs a bounding volume hierarchy in depth-first order. Leaves hold up to three triangles. On depth splits, the builder visits the higher-Z child first so the default camera can find nearby petals early and prune more distant boxes. Each interior node stores the index immediately after its subtree. A ray that misses the box jumps to that index without a traversal stack.
 2. **Caustics.** A light pass sends rays from the sun through the vase and accumulates energy on a tabletop grid. Camera movement reuses this grid. Changing the glass material invalidates it.
-3. **Lighting.** Each camera path samples direct sun or an extended window, tests visibility and follows up to three diffuse bounces. A backlighting term approximates transmission through petals and increases towards the rim.
+3. **Lighting.** Each camera path samples warm sunlight or cooler light from an extended window and follows up to three diffuse bounces. Petal transmission increases towards the rim. Shadow rays continue through fallen petals so branches can still shade the same patch of wood. A separate sample estimates how much light reaches under a curled edge.
 4. **Dielectrics.** The vase models separate air, glass and water interfaces. The refractive indices are 1.515 for glass and 1.333 for water. Glass petals approximate the exit surface analytically to avoid a second mesh.
-5. **Accumulation.** [main.ts](src/main.ts) renders a reduced-resolution three-sample preview during interaction. At rest, it accumulates 192 samples per pixel in a floating-point buffer. The display pass averages the samples, compresses highlights and applies gamma correction.
+5. **Accumulation.** [main.ts](src/main.ts) renders a reduced-resolution three-sample preview during interaction. At rest, it accumulates 192 samples per pixel in a floating-point buffer. After 32 samples, the display pass gradually introduces lens glow by gathering bright pixels along a rotated spiral. It then compresses highlights and applies gamma correction.
 
 ## Experimental traversal
 
