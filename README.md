@@ -24,6 +24,12 @@ The 4× view below shows the pink material. The shader blends a stronger blush n
 
 ![Pink camellia at 4× showing fine petal veins, curved filaments and golden anthers](docs/pink-closeup.jpg)
 
+## Petal materials
+
+The same branch is shown from four angles. Pink and yellow are on the top row, with red and clear crystal below. The first three views vary the pigment gradient. The crystal view uses the white preset with reflection and refraction enabled.
+
+![Four views of the camellia branch with pale pink, soft yellow, red and transparent crystal petals](docs/materials.jpg)
+
 ## Window light
 
 The sun button toggles **Extra daylight**, enabled by default. It scales the broad window light and room reflections by 1.68. The direct sun stays at the same intensity, so shadowed petals brighten while the bright patterns cast through the vase retain their original intensity. The renderer can reuse the cached caustics when the light setting changes.

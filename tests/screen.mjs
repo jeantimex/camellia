@@ -53,6 +53,46 @@ try {
     style: "nav { visibility: hidden }",
   });
   console.log("Saved docs/rain.jpg");
+
+  // Capture the upper branch at four camera angles. Use lossless tiles
+  // and encode the complete grid once, without the repeated toolbar.
+  await page.locator("#rain").click();
+  await page.setViewportSize({ width: 1200, height: 1350 });
+  const tiles = [];
+  for (const [color, yaw, elevation, x, y] of [
+    ["Pink", -17, 17, 80, 52],
+    ["Yellow", 32, 22, 160, 0],
+    ["Red", -34, 31, 68, 66],
+    ["White", 12, 11, 145, 8],
+  ]) {
+    await page.keyboard.press("Escape");
+    await page.locator(`[data-hue="${color}"]`).click();
+    if (color === "White") await page.locator("#crystal").click();
+    await page.mouse.move(600, 540);
+    await page.mouse.down();
+    await page.mouse.move(
+      600 - (yaw / 360) * 1200,
+      540 + (((elevation * Math.PI) / 180 - 0.285) * 1350) / 2,
+    );
+    await page.mouse.up();
+    await page.waitForSelector('canvas[data-samples="192"]', {
+      timeout: 90000,
+    });
+    if (errors.length) throw new Error(errors[0]);
+    const tile = await page.screenshot({
+      clip: { x, y, width: 900, height: 640 },
+    });
+    tiles.push(tile.toString("base64"));
+  }
+  const grid = await browser.newPage({
+    viewport: { width: 1808, height: 1288 },
+  });
+  await grid.setContent(
+    `<style>body{margin:0;display:grid;grid-template-columns:1fr 1fr;gap:8px;background:#f5f2eb}</style>` +
+      tiles.map((tile) => `<img src="data:image/png;base64,${tile}">`).join(""),
+  );
+  await grid.screenshot({ path: "docs/materials.jpg", quality: 95 });
+  console.log("Saved docs/materials.jpg");
 } finally {
   await browser?.close();
   await server.close();
