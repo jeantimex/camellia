@@ -2,6 +2,10 @@
 // Leaves store contiguous triangles, so the GPU needs no traversal stack.
 export function buildBVH(vertices: Float32Array, indices: Uint32Array) {
   const count = indices.length / 3;
+  // Small leaves reduce triangle tests where several curved petals overlap.
+  // Two faces per leaf gave little further gain for the extra node storage.
+  const leafSize = 3;
+  const padding = 0.000002;
 
   const bounds = new Float32Array(count * 6);
   const order = new Uint32Array(count);
@@ -28,31 +32,51 @@ export function buildBVH(vertices: Float32Array, indices: Uint32Array) {
 
   function split(first: number, end: number, depth: number) {
     const offset = cursor++ * 8;
-    let widest = -1,
-      axis = 0,
-      mid = 0;
-    for (let k = 0; k < 3; k++) {
-      let lo = Infinity,
-        hi = -Infinity;
-      for (let j = first; j < end; j++) {
-        const t = 6 * order[j] + k;
-        lo = Math.min(lo, bounds[t]);
-        hi = Math.max(hi, bounds[t + 3]);
-      }
-      nodes[offset + k] = lo - 0.000002;
-      nodes[offset + k + 4] = hi + 0.000002;
-      if (hi - lo > widest) {
-        widest = hi - lo;
-        axis = k;
-        mid = hi + lo;
-      }
+
+    // Visit each triangle once per level. Reading the six adjacent bounds
+    // together avoids three passes over a progressively less ordered range.
+    let x0 = Infinity,
+      y0 = Infinity,
+      z0 = Infinity;
+    let x1 = -Infinity,
+      y1 = -Infinity,
+      z1 = -Infinity;
+
+    for (let j = first; j < end; j++) {
+      const t = order[j] * 6;
+      x0 = Math.min(x0, bounds[t]);
+      y0 = Math.min(y0, bounds[t + 1]);
+      z0 = Math.min(z0, bounds[t + 2]);
+      x1 = Math.max(x1, bounds[t + 3]);
+      y1 = Math.max(y1, bounds[t + 4]);
+      z1 = Math.max(z1, bounds[t + 5]);
     }
 
-    if (end - first <= 5) {
+    // Expand the box slightly so rounding a bound to f32 cannot clip a
+    // grazing ray along a petal edge.
+    nodes[offset] = x0 - padding;
+    nodes[offset + 1] = y0 - padding;
+    nodes[offset + 2] = z0 - padding;
+    nodes[offset + 4] = x1 + padding;
+    nodes[offset + 5] = y1 + padding;
+    nodes[offset + 6] = z1 + padding;
+
+    if (end - first <= leafSize) {
       bits[offset + 3] = first;
       bits[offset + 7] = end - first;
       return;
     }
+
+    const dx = x1 - x0,
+      dy = y1 - y0,
+      dz = z1 - z0;
+    const axis = dx >= dy && dx >= dz ? 0 : dy >= dz ? 1 : 2;
+    const mid = axis === 0 ? x0 + x1 : axis === 1 ? y0 + y1 : z0 + z1;
+
+    // The default and macro cameras look from +Z. Store the high-Z child
+    // first so an early hit can prune deeper boxes. This only changes visit
+    // order. Rays from the back still test every box closer than their hit.
+    const highFirst = axis === 2;
 
     // Partition the triangle index permutation, keeping the original vertices in
     // place. The sum of a box's two bounds is twice its centre, so both sides of
@@ -60,7 +84,8 @@ export function buildBVH(vertices: Float32Array, indices: Uint32Array) {
     let pivot = first;
     for (let i = first; i < end; i++) {
       const t = 6 * order[i] + axis;
-      if (bounds[t] + bounds[t + 3] < mid) {
+      const belowMidpoint = bounds[t] + bounds[t + 3] < mid;
+      if (belowMidpoint !== highFirst) {
         const tmp = order[i];
         order[i] = order[pivot];
         order[pivot++] = tmp;

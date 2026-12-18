@@ -22,7 +22,7 @@ The renderer uses two material maps. The shader blends the measured relief in **
 
 ## GPU pipeline
 
-1. **Traversal.** [bvh.ts](src/bvh.ts) packs a bounding volume hierarchy in depth-first order. Each interior node stores the index immediately after its subtree. A ray that misses the box jumps to that index without a traversal stack.
+1. **Traversal.** [bvh.ts](src/bvh.ts) packs a bounding volume hierarchy in depth-first order. Leaves hold up to three triangles. On depth splits, the builder visits the higher-Z child first so the default camera can find nearby petals early and prune more distant boxes. Each interior node stores the index immediately after its subtree. A ray that misses the box jumps to that index without a traversal stack.
 2. **Caustics.** A light pass sends rays from the sun through the vase and accumulates energy on a tabletop grid. Camera movement reuses this grid. Changing the glass material invalidates it.
 3. **Lighting.** Each camera path samples direct sun or an extended window, tests visibility and follows up to three diffuse bounces. A backlighting term approximates transmission through petals and increases towards the rim.
 4. **Dielectrics.** The vase models separate air, glass and water interfaces. The refractive indices are 1.515 for glass and 1.333 for water. Glass petals approximate the exit surface analytically to avoid a second mesh.

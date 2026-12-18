@@ -1,5 +1,47 @@
 import { createServer } from "vite";
 import assert from "node:assert/strict";
+
+// Decode the same packed records as the WGSL traversal. A bad escape link can
+// hide an entire branch at just one camera angle, even if the front view passes.
+function checkHierarchy({ nodes, faces }, vertices, indices) {
+  const links = new Uint32Array(nodes.buffer, nodes.byteOffset, nodes.length);
+  const ids = new Uint32Array(faces.buffer, faces.byteOffset, faces.length);
+  let nextFace = 0;
+
+  function visit(index, parent) {
+    const offset = 8 * index;
+    assert(offset < nodes.length);
+    const link = links[offset + 3];
+    const count = links[offset + 7];
+    for (let axis = 0; axis < 3; axis++) {
+      assert(nodes[offset + axis] >= nodes[parent + axis]);
+      assert(nodes[offset + 4 + axis] <= nodes[parent + 4 + axis]);
+    }
+
+    if (count === 0) {
+      const right = visit(index + 1, offset);
+      const after = visit(right, offset);
+      assert.equal(link, after);
+      return after;
+    }
+
+    assert(count <= 3);
+    assert.equal(link, nextFace);
+    nextFace += count;
+    for (let i = link * 12; i < nextFace * 12; i += 4) {
+      const vertex = ids[i + 3] * 9;
+      for (let axis = 0; axis < 3; axis++) {
+        const p = vertices[vertex + axis];
+        assert(nodes[offset + axis] <= p && p <= nodes[offset + 4 + axis]);
+      }
+    }
+    return index + 1;
+  }
+
+  assert.equal(visit(0, 0), nodes.length / 8);
+  assert.equal(nextFace, indices.length / 3);
+}
+
 const server = await createServer({
   server: { middlewareMode: true },
   appType: "custom",
@@ -9,6 +51,10 @@ try {
   const { model } = await server.ssrLoadModule("/src/model.ts");
   const fit = (await server.ssrLoadModule("/src/fit.json")).default;
   const { vertices: v, indices: idx } = model(fit);
+  const { buildBVH } = await server.ssrLoadModule("/src/bvh.ts");
+  checkHierarchy(buildBVH(v, idx), v, idx);
+  console.log("BVH bounds, leaf ranges and escape links passed");
+
   const lowest = new Map();
   for (let k = 0; k < v.length; k += 9) {
     const material = v[k + 8];
