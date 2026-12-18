@@ -1,0 +1,24 @@
+{
+  "name": "camellia",
+  "version": "1.0.0",
+  "description": "Interactive camellias rendered with a WebGPU path tracer.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "screen": "node tests/screen.mjs",
+    "views": "node tests/views.mjs",
+    "tilt": "node tests/tilt.mjs",
+    "clearance": "node tests/clearance.mjs",
+    "palette": "node tests/palette.mjs",
+    "test": "npm run clearance && npm run palette && npm run views && npm run tilt"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@webgpu/types": "^0.1.74",
+    "playwright": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,658 @@
+@group(0) @binding(0) var<uniform> cam:vec4f;
+struct Node {lo:vec3f,link:u32,hi:vec3f,count:u32}
+struct Face {a:vec3f,i:u32,e:vec3f,j:u32,f:vec3f,k:u32}
+@group(0) @binding(1) var<storage,read> nodes:array<Node>;
+@group(0) @binding(2) var<storage,read> faces:array<Face>;
+@group(0) @binding(3) var<storage,read> vertices:array<f32>;
+@group(0) @binding(6) var<storage,read_write> accumulation:array<vec4f>;
+@group(0) @binding(7) var<storage,read> image:array<vec4f>;
+@vertex fn screen(@builtin(vertex_index) i:u32)->@builtin(position) vec4f{
+ return vec4f(f32(i&1u)*4.-1.,f32(i&2u)*2.-1.,0.,1.);
+}
+@group(0) @binding(4) var atlas:texture_2d<f32>;
+@group(0) @binding(5) var linearSampler:sampler;
+fn photo(uv:vec2f)->vec3f{
+ return textureSampleLevel(atlas,linearSampler,uv,0.).rgb;
+}
+fn hash(p:vec2f)->f32{
+ var q=fract(p.xyx*.1031);
+ q+=dot(q,q.yzx+33.33);
+ return fract((q.x+q.y)*q.z);
+}
+fn noise(p:vec2f)->f32{
+ let i=floor(p);
+ let a=fract(p);
+ let t=a*a*(3.-2.*a);
+ return mix(mix(hash(i),hash(i+vec2f(1,0)),t.x),mix(hash(i+vec2f(0,1)),hash(i+1.),t.x),t.y);
+}
+
+// Pigment index (4 preserves the reference), crystal toggle, aging, reserved.
+@group(0) @binding(14) var<uniform> petals:vec4f;
+struct Hit { distance:f32,index:u32,uv:vec2f }
+fn intersect(o:vec3f,d:vec3f,shadow:bool)->Hit{
+ var hit=Hit(10.,0u,vec2f(0));
+ let inv=1./select(d,vec3f(1e-9),abs(d)<vec3f(1e-9));
+ var i=0u;
+ let end=nodes[0].link;
+ while(i<end){
+   let node=nodes[i];
+   let a=(node.lo-o)*inv;
+   let b=(node.hi-o)*inv;
+   let l=min(a,b);
+   let h=max(a,b);
+   let inside=max(max(l.x,l.y),max(l.z,.00006))<=min(min(h.x,h.y),min(h.z,hit.distance));
+   if(node.count==0u){
+     i=select(node.link,i+1u,inside);
+     continue;
+   }
+   i++;
+   if(!inside){continue;}
+   for(var t=node.link;t<node.link+node.count;t++){
+     let tri=faces[t];
+     let p=cross(d,tri.f);
+     let det=dot(tri.e,p);
+     if(abs(det)<1e-12){continue;}
+     let delta=o-tri.a;
+     let u=dot(delta,p)/det;
+     let q=cross(delta,tri.e);
+     let v=dot(d,q)/det;
+     let dist=dot(tri.f,q)/det;
+     if(u>=0. && v>=0. && u+v<=1. && dist>.00006 && dist<hit.distance){
+       hit=Hit(dist,t,vec2f(u,v));
+       if(shadow){return hit;}
+     }
+   }
+ }
+ return hit;
+}
+fn readVertex(i:u32)->vec3f{
+ return vec3f(vertices[i],vertices[i+1u],vertices[i+2u]);
+}
+fn interpolate(f:Face,b:vec2f,k:u32)->vec3f{
+ return readVertex(f.i*9u+k)*(1.-b.x-b.y)+readVertex(f.j*9u+k)*b.x+readVertex(f.k*9u+k)*b.y;
+}
+var<private> seed:u32;
+fn random()->f32{
+ seed=seed*747796405u+2891336453u;
+ let w=((seed>>((seed>>28u)+4u))^seed)*277803737u;
+ return f32((w>>22u)^w)*2.3283064e-10;
+}
+fn disk()->vec2f{
+ let a=6.283185*random();
+ return sqrt(random())*vec2f(cos(a),sin(a));
+}
+@group(0) @binding(8) var sprigTexture:texture_2d<f32>;
+@group(0) @binding(9) var<storage,read> correction:array<vec4f>;
+@group(0) @binding(10) var veinMap:texture_2d<f32>;
+fn pigment(m:vec3f,xy:vec2f,paint:vec4f)->vec3f{
+ let u=m.x;
+ let v=m.y;
+ var color:vec3f;
+   if(m.z<1.5){
+     let s=sin(1.35*u);
+     let t=v;
+     let uv=vec2f(.74+.174*s+.028*sin(m.z*15.+t*3.)+.036*(1.-t),.485-.415*v);
+     let detail=photo(uv);
+     let veins=photo(vec2f(.72+.167*s+.043*m.z+.009*noise(vec2f(u*16.,v*6.)),.49-.36*v));
+     let tissue=.65*(detail.g-.53)+.43*(veins.g-.55)+.18*(detail.b-.69);
+     let fiber=noise(vec2f(s*149.+m.z*87.,v*5.))-.5;
+     let fade=smoothstep(.18,1.12,t*(1.-.38*pow(abs(u),4.))+.03*m.z+.035*s);
+     let base=mix(vec3f(.95,.01,.28),vec3f(1.01,.39,.64),fade);
+     let tint=base+vec3f(.025,.06,.055)*tissue+.033*fiber+.032*(noise(xy*108.)-.5);
+
+     let micro=textureSampleLevel(veinMap,linearSampler,xy*vec2f(.49393,-.49393)+.5,0.).r-.502;
+     // Carry petal-local fibers through the hidden portion of each sheet.
+     // The calibrated high frequencies only contribute away from overlaps.
+     let grainUV=vec2f(.455+.108*s+.009*sin(18.*m.z),.135+.15*(1.-v));
+     let local=textureSampleLevel(veinMap,linearSampler,grainUV,0.).r-.502;
+     let pattern=mix(local*.83,micro,paint.a);
+     color=tint+paint.rgb+vec3f(.12,.39,.28)*pattern;
+     let rim=smoothstep(.936,1.,v)*smoothstep(.14,.36,length(xy));
+     color=mix(color,vec3f(1.,.47,.71)+fiber*.024,.17*rim);
+     color*=.56+.44*smoothstep(.035,.13,length(xy+vec2f(.001,.083)));
+     // Pale, streaked tissue on the turned-up edge of the small front petal.
+     let lip=vec2f(xy.x+.032,xy.y+.178);
+     let fleck=noise(vec2f((lip.x-.46*lip.y)*137.,lip.y*26.));
+     color=mix(color,vec3f(1.05,.92,.961),(.55+.44*fleck)*exp(-dot(lip*vec2f(14,32),lip*vec2f(14,32))));
+     if(hash(floor(xy*605.))>.992 && length(xy+vec2f(0.,.09))<.19){color=mix(color,vec3f(1.,.69,.17),.7);}
+   }else if(m.z<1.8){
+     let silk=textureSampleLevel(veinMap,linearSampler,vec2f(.455+.103*u,.14+.14*(1.-v)),0.).r-.502;
+     color=mix(vec3f(.72,.024,.19),vec3f(1.09,.37,.60),smoothstep(.3,1.,v));
+     color+=vec3f(.17,.42,.29)*silk+.04*(noise(vec2f(u*65.,v*6.))-.5);
+   }else if(m.z<2.){
+     let fiber=noise(vec2f(u*48.,v*6.));
+     color=mix(vec3f(.23,.29,.068),vec3f(.67,.73,.31),v);
+     color=mix(color,vec3f(.96,.63,.53),smoothstep(.82,1.,v+.05*fiber));
+     color+=.09*(fiber-.5)+.06*(noise(m.xy*83.)-.5);
+   }else if(m.z<3.){
+     let seedling=fract(m.z);
+     let t=abs(u);
+     let lateral=select(-u,u,seedling>.48);
+     let coord=vec2f(.5+.445*lateral,.008+.68*v+.025*sin(6.*v+seedling*6.));
+     var blade=textureSampleLevel(sprigTexture,linearSampler,clamp(coord,vec2f(.02,.004),vec2f(.98,.766)),0.).rgb;
+     if(seedling<.82 && coord.x>.52){
+       let other=textureSampleLevel(sprigTexture,linearSampler,vec2f(1.-coord.x,coord.y),0.).rgb;
+       blade=mix(blade,other,smoothstep(.54,.665,coord.x)*smoothstep(.05,.36,coord.y));
+     }
+     let green=vec3f(.034,.127,.053)+blade*vec3f(.67,.73,.67);
+     let edge=select(.065,.016,frame.z>0.)*smoothstep(.965,1.,t);
+     color=green*mix(.72,1.15,seedling)+edge*vec3f(.86,1.,.15);
+     color+=vec3f(.31,.29,.042)*exp(-t*82.)*(1.-v);
+   }else if(m.z>=10.){
+     color=vec3f(.71,.53,.29)*(.68+.2*cos(v*32.)+.15*noise(xy*180.));
+   }else if(m.z>=9.){
+     color=mix(vec3f(.26,.33,.082),vec3f(.49,.59,.13),v)*(.84+.19*noise(vec2f(u*14.,v*5.)));
+   }else if(m.z>=8.){
+     let length=v*select(5.83,select(.84,.105,m.z>8.6),m.z>8.2);
+     let uv=vec2f(.5+.48*sin(3.14159*u+.45*sin(length*3.)),.84+.155*abs(fract(length*.5)*2.-1.));
+     let bark=textureSampleLevel(sprigTexture,linearSampler,uv,0.).rgb;
+     let grain=vec2f(u*15.+.47*sin(11.*length),length*9.);
+     let ridge=noise(grain+.46*noise(grain*2.3));
+     let fissure=1.-smoothstep(.11,.29,ridge);
+     let flake=smoothstep(.68,.89,noise(grain*vec2f(.66,5.)));
+     color=bark*vec3f(.96,.86,.73)*(.66+.59*ridge-.36*fissure);
+     color+=vec3f(.25,.21,.16)*flake+.10*(noise(grain*4.8)-.5);
+   }else if(m.z<4.){
+     color=mix(vec3f(.86,.405,.32),vec3f(1.07,.76,.9),smoothstep(.005,.34,v));
+   }else if(m.z>7.5){color=vec3f(1.1,.81,.63);
+   }else if(m.z>7.){color=mix(vec3f(.94,.25,.45),vec3f(.98,.56,.56),v);
+   }else if(m.z>6.){color=mix(vec3f(.71,.32,.11),vec3f(.93,.45,.48),v)*(.89+.22*noise(xy*427.));
+   }else if(m.z>5.){color=vec3f(.5,.32,.11);}else{
+     color=vec3f(.95,.55+.10*fract(m.z),.012)*(.9+.19*noise(xy*770.));
+   }
+   return pow(max(color,vec3f(.006)),vec3f(2.2));
+}
+@group(0) @binding(11) var<uniform> tilt:vec4f;
+fn rotate(v:vec3f)->vec3f{
+ let pitched=vec3f(v.x,tilt.w*v.y-tilt.z*v.z,tilt.z*v.y+tilt.w*v.z);
+ return vec3f(tilt.y*pitched.x+tilt.x*pitched.z,pitched.y,tilt.y*pitched.z-tilt.x*pitched.x);
+}
+@group(0) @binding(12) var<uniform> frame:vec4f;
+// Rectangular daylight source on the left wall, in world coordinates.
+const windowCenter=vec3f(-6.3,.46,1.42);
+const windowHalf=vec2f(3.8,2.56);
+// High light through the upper panes projects the flowers beside the vase.
+const sunDir=vec3f(-.452,1.,-.51);
+fn shafts(p:vec3f)->f32{
+ let pane=p.xz+(2.8-p.y)*sunDir.xz;
+ let x=pane.x+.21*pane.y+2.16;
+ let z=pane.y+2.15;
+ let sky=(1.-smoothstep(2.02,2.88,abs(x)))*(1.-smoothstep(1.42,2.45,abs(z)));
+ let gauze=.52+.42*smoothstep(-.5,.75,sin(x*2.9+.21));
+ return sky*gauze;
+}
+fn directRay()->vec3f{
+ let offset=disk()*.016;
+ return normalize(sunDir+vec3f(offset.x,0.,offset.y))*9.;
+}
+fn sunColor(p:vec3f)->vec3f{
+ return shafts(p)*vec3f(1.16,.892,.604);
+}
+fn windowSample()->vec3f{
+ let yz=(2.*vec2f(random(),random())-1.)*windowHalf;
+ return windowCenter+vec3f(0.,yz);
+}
+fn windowReflection(o:vec3f,d:vec3f)->vec3f{
+ let t=(windowCenter.x-o.x)/min(-.0001,d.x);
+ let uv=(o.yz+t*d.yz-windowCenter.yz)/windowHalf;
+ let pane=1.-smoothstep(.975,1.03,max(abs(uv.x),abs(uv.y)));
+ let sheer=(1.-smoothstep(1.,1.85,abs(uv.x)))*(1.-smoothstep(.91,1.21,abs(uv.y)));
+ let rail=smoothstep(.012,.034,abs(uv.y-.23));
+ let room=mix(vec3f(.079,.046,.025),vec3f(.22,.207,.18),smoothstep(-.46,.66,d.y));
+ return room+(vec3f(3.3,3.48,3.71)*pane+1.38*sheer)*rail*smoothstep(.02,.2,-d.x);
+}
+// A softly focused plaster wall, with daylight diffused by a linen curtain.
+fn roomWall(p:vec2f)->vec3f{
+ let spill=exp(-.055*dot(p-vec2f(-3.,.62),p-vec2f(-3.,.62)));
+ let plaster=.96+.054*noise(p*1.4)+.018*noise(p*18.);
+ let wall=mix(vec3f(.037,.034,.03),vec3f(.234,.214,.181),spill)*plaster;
+ let x=p.x+.025*p.y+.042*noise(p*.72);
+ let folds=.62+.142*sin(6.*x+.49*sin(4.*x))+.093*sin(11.4*x+.18*p.y)+.05*sin(18.*x);
+ let linen=vec3f(.72,.714,.66)*folds*(.66+.3*smoothstep(-4.,1.,p.y));
+ return mix(linen,wall,smoothstep(-3.75,-3.28,x));
+}
+fn studio(o:vec3f,d:vec3f,primary:bool)->vec3f{
+ let toFloor=(-4.55-o.y)/d.y;
+ let p=o+d*clamp(toFloor,0.,12.);
+ let q=p.xz-vec2f(select(-1.88,.6,frame.z>0.),-.34);
+ let radius=length(q);
+ let backdrop=vec3f(.851,.82,.765)*(.97+.035*d.y-.015*o.x);
+ if(d.y<-.0001 && toFloor>0. && (primary || toFloor<1.5)){
+   let ring=exp(-pow(abs(radius-.68)*17.,2.));
+   let shade=exp(-dot(q,q)*1.84);
+   let ellipse=(q-vec2f(-.78,-.15))*vec2f(.77,1.32);
+   let penumbra=exp(-dot(ellipse,ellipse));
+   return backdrop*(1.-.32*ring-.55*shade-.225*penumbra)+.14*penumbra*exp(-pow(abs(radius-.94)*6.,2.));
+ }
+ if(primary){return backdrop;}
+ // Broad window, dark flags and tall strip lights reflected by the glass.
+ let side=normalize(d.xz);
+ let strip=smoothstep(.993,.999,dot(side,normalize(vec2f(-.98,-.19))))+.7*smoothstep(.998,.9998,dot(side,normalize(vec2f(.76,-.65))));
+ let panel=smoothstep(.78,.8,d.x)*smoothstep(.1,.17,d.y);
+ return vec3f(.045,.061,.064)+vec3f(.48)*smoothstep(-.04,.72,d.y)+strip*4.5+panel*1.2;
+}
+// Projected solid angle of the window, with diffuse bounce from warm walls.
+fn windowIrradiance(ray:vec3f)->vec3f{
+ let r2=dot(ray,ray);
+ return vec3f(.966,.986,1.)*clamp(-ray.x*42./(r2*sqrt(r2)),0.,1.28);
+}
+// Stratify light selection over the accumulated samples independently per pixel.
+var<private> lightPhase:f32;
+fn chooseSun()->bool{
+ lightPhase=fract(lightPhase+.618034);
+ return lightPhase<.34;
+}
+@group(0) @binding(13) var<storage,read_write> flux:array<atomic<u32>>;
+const bottleXZ=vec2f(.6,-.34);
+const fluxOrigin=bottleXZ-vec2f(2.);
+const glassIOR=1.515;
+const glassAbsorption=vec3f(.68,.26,.44);
+fn fresnelGlass(fromIOR:f32,toIOR:f32,cosine:f32)->f32{
+ let r=(fromIOR-toIOR)/(fromIOR+toIOR);
+ return r*r+(1.-r*r)*pow(1.-clamp(cosine,0.,1.),5.);
+}
+fn nextMedium(material:f32,entering:bool)->f32{
+ let inside=select(1.333,glassIOR,material<12.5);
+ let outside=select(1.,1.333,material>11.5 && material<12.5);
+ return select(outside,inside,entering);
+}
+// Launch a stratified grid from the sun, covering the bottle's footprint.
+// Record only redirected rays. Unobstructed sunlight is integrated by trace.
+@compute @workgroup_size(8,8)
+fn traceCaustics(@builtin(global_invocation_id) id:vec3u){
+ seed=(id.y*1536u+id.x)*1999993u;
+ let xz=bottleXZ-1.15+(vec2f(id.xy)+vec2f(random(),random()))/512.;
+ var d=-normalize(directRay());
+ var o=vec3f(xz.x,-4.55,xz.y)-9.*d;
+ var energy=shafts(o+9.*d);
+ var medium=1.;
+ var glassHit=false;
+ for(var i=0;i<16;i++){
+   let hit=intersect(o,d,false);
+   let toTable=(-4.55-o.y)/min(-.00001,d.y);
+   if(toTable>=0. && toTable<hit.distance && d.y<0. && glassHit){
+     let cell=vec2i(floor(((o+d*toTable).xz-fluxOrigin)*64.));
+     if(all(cell>=vec2i(0)) && all(cell<vec2i(384))){
+       atomicAdd(&flux[u32(cell.y*384+cell.x)],u32(energy*1024.+.5));
+     }
+     return;
+   }
+   if(hit.distance>=10.){return;}
+   let f=faces[hit.index];
+   let material=vertices[f.i*9u+8u];
+   let pos=o+d*hit.distance;
+   if(material<10.5){
+     if(material>=1.8){return;}
+     energy*=select(.095,.78,petals.y>0.);
+     o=pos+d*.0002;
+     continue;
+   }
+   glassHit=true;
+   let normal=normalize(interpolate(f,hit.uv,3u));
+   let entering=dot(normal,d)<0.;
+   let n=select(-normal,normal,entering);
+   let next=nextMedium(material,entering);
+   let r0=(medium-next)/(medium+next);
+   let fresnel=r0*r0+(1.-r0*r0)*pow(1.-clamp(-dot(n,d),0.,1.),5.);
+   let through=refract(d,n,medium/next);
+   if(medium>1.){energy*=exp(-select(.058,.39,medium>1.4)*hit.distance);}
+   if(dot(through,through)<.1 || random()<fresnel){
+     d=reflect(d,n);
+     o=pos+n*.00014;
+   }else{
+     d=through;
+     medium=next;
+     o=pos-n*.00014;
+   }
+ }
+}
+fn causticLight(pos:vec3f)->f32{
+ let uv=(pos.xz-fluxOrigin)*64.-.5;
+ let cell=vec2i(floor(uv));
+ if(any(cell<vec2i(1)) || any(cell>=vec2i(382))){return 0.;}
+ var sum=0.;
+ var norm=0.;
+ for(var y=-1;y<=2;y++){
+   for(var x=-1;x<=2;x++){
+     let texel=cell+vec2i(x,y);
+     let delta=vec2f(texel)-uv;
+     let w=exp(-dot(delta,delta)*.96);
+     sum+=w*f32(atomicLoad(&flux[u32(texel.y*384+texel.x)]));
+     norm+=w;
+   }
+ }
+ // 512 rays / world unit and 64 cells / world unit on each axis.
+ return sum/(norm*64.*1024.);
+}
+fn tabletop(pos:vec3f)->vec3f{
+ let q=pos.xz-vec2f(.6,-.34);
+ let r=length(q);
+ let direct=chooseSun();
+ let ray=select(windowSample()-pos,directRay(),direct);
+ let l=normalize(ray);
+ let hit=intersect(pos+.0002*vec3f(0,1,0),l,false);
+ var lit=1.;
+ if(hit.distance<min(10.,length(ray))){
+   let material=vertices[faces[hit.index].i*9u+8u];
+   lit=select(.022,select(.095,.62,petals.y>0.),material<1.8);
+   if(material>10.){lit=select(.57,0.,direct);}
+ }
+ let contact=1.-.55*exp(-pow(abs(r-.69)*16.,2.))-.26*exp(-r*r*2.);
+ let z=q.y+.063*noise(q*vec2f(.39,1.18))+.012*sin(q.x*1.6);
+ let grain=.68+.28*noise(vec2f(q.x*.39,z*6.))+.21*noise(vec2f(q.x*1.7,z*28.))+.11*noise(q*134.);
+ let oak=vec3f(.43,.244,.123)*grain;
+ let light=select(windowIrradiance(ray)/.66,sunColor(pos)/.34,direct);
+ let focused=causticLight(pos)*normalize(sunDir).y*vec3f(1.16,.892,.604);
+ let diffuse=vec3f(.141,.112,.095)+light*l.y*lit+focused;
+ let polish=.038*exp(-.21*abs(q.x+2.))*lit;
+ let nearShade=1.-.62*exp(-hit.distance*14.);
+ return nearShade*contact*(oak*diffuse+polish);
+}
+// Reference relief is sampled only on reliably visible tissue. In the
+// occluded shoulders use the uninterrupted fan above the source flower centre.
+fn petalRelief(xy:vec2f,m:vec3f,confidence:f32)->f32{
+ let uv=vec2f(.456+(.065+.055*m.y)*m.x+.009*sin(27.*m.z),.30-.204*m.y);
+ let silk=textureSampleLevel(veinMap,linearSampler,uv,0.).r;
+ let grain=textureSampleLevel(veinMap,linearSampler,xy*vec2f(.49393,-.49393)+.5,0.).r;
+ return mix(silk,grain,confidence)-.502;
+}
+// Compensate for the warm window and keep pale rims distinct from the throat.
+fn petalTint(t:f32)->vec3f{
+ switch u32(petals.x) {
+   case 0u:{return mix(vec3f(1.08,.425,.73),vec3f(1.04,.83,1.13),t);}
+   case 1u:{return mix(vec3f(1.04,.68,.075),vec3f(.98,1.,.57),t);}
+   case 2u:{return mix(vec3f(.98,.87,.85),vec3f(.91,1.,1.14),t);}
+   default:{return mix(vec3f(.55,.002,.008),vec3f(.93,.013,.091),t);}
+ }
+}
+fn glassReflection(pos:vec3f,d:vec3f)->vec3f{
+ if(frame.z>0.){return windowReflection(pos,d);}
+ return studio(pos,d,false);
+}
+fn radiance(origin:vec3f,dir:vec3f)->vec3f{
+ var o=origin;
+ var d=dir;
+ var result=vec3f(0);
+ var weight=vec3f(1);
+ var bounce=0;
+ var medium=1.;
+ var reflected=false;
+ for(var step=0;step<16;step++){
+   if(bounce>=3){break;}
+   let hit=intersect(o,d,false);
+   if(frame.z>0. && step==0){
+     // Single scattering by fine dust along the visible length of the camera ray.
+     let span=min(hit.distance,7.);
+     let air=o+d*span*random();
+     let haze=span*.004*shafts(air)*exp(-.21*(air.x+3.));
+     result+=vec3f(1.,.82,.54)*haze;
+   }
+   if(hit.distance>=10.){
+     if(frame.z>0.){
+       if(bounce==0){
+         if(reflected){return result+weight*windowReflection(o,d);}
+         let farPoint=o+d*((8.2+select(0.,2.4,step==0))/max(.25,length(d.xz)));
+         let wall=roomWall(vec2f(dot(farPoint.xz,vec2f(tilt.y,-tilt.x)),farPoint.y));
+         let horizon=smoothstep(-4.66,-4.44,farPoint.y+4.2*(-tilt.z-.16));
+         if(horizon>=1.){return result+weight*wall;}
+         let t=(-4.55-o.y)/min(d.y,-.00001);
+         return result+weight*mix(tabletop(o+max(t,0.)*d),wall,horizon);
+       }
+       let bounceLight=mix(vec3f(.172,.117,.074),vec3f(.39,.38,.363),smoothstep(-.78,.87,d.y));
+       return result+weight*bounceLight;
+     }
+     if(bounce==0){
+       return result+weight*studio(o,d,!reflected);
+     }
+     return result+weight*mix(vec3f(.16,.195,.127),vec3f(.61,.65,.735),smoothstep(-.75,.65,d.y+.45*d.z));
+   }
+   let pos=o+hit.distance*d;
+   let f=faces[hit.index];
+   let m=interpolate(f,hit.uv,6u);
+   let face=normalize(cross(f.e,f.f));
+   let ng=select(face,-face,dot(d,face)>0.);
+   let smoothN=normalize(interpolate(f,hit.uv,3u));
+   var n=select(smoothN,-smoothN,dot(smoothN,ng)<0.);
+   let petal=m.z<1.8;
+   let leaf=m.z>=2. && m.z<3.;
+   if(m.z>10.5){
+     // Interfaces: outer glass/air, submerged glass/water, water/air.
+     let next=nextMedium(m.z,dot(smoothN,d)<0.);
+     let ratio=medium/next;
+     let fresnel=fresnelGlass(medium,next,dot(-d,n));
+     let through=refract(d,n,ratio);
+     if(medium>1.4){weight*=exp(-glassAbsorption*hit.distance);}
+     else if(medium>1.2){weight*=exp(-vec3f(.077,.031,.023)*hit.distance);}
+     if(frame.z>0. && step==0 && dot(through,through)>.1){
+       // Resolve the front pane deterministically to avoid sparse bright noise.
+       result+=weight*fresnel*windowReflection(pos,reflect(d,n));
+       weight*=1.-fresnel;
+       d=through;
+       medium=next;
+       o=pos-.00014*ng;
+     }else if(dot(through,through)<.1||random()<fresnel){
+       reflected=true;
+       d=reflect(d,n);
+       o=pos+.00014*ng;
+     }else{
+       d=through;
+       medium=next;
+       o=pos-.00014*ng;
+     }
+     continue;
+   }
+   var paint=correction[f.i]*(1.-hit.uv.x-hit.uv.y)+correction[f.j]*hit.uv.x+correction[f.k]*hit.uv.y;
+   let localXY=select(pos.xy,paint.xy,frame.z>0. && m.z<1.5);
+   var albedo=vec3f(0);
+   if(frame.z==0. || !petal){albedo=pigment(m,localXY,paint);}
+   if(frame.z>0.){
+     if(petal){
+       let id=m.z*73.1;
+       let detail=petalRelief(localXY,m,paint.z);
+       let tissue=m.xy+vec2f(id,0.);
+       let wash=noise(tissue*vec2f(5.,4.))-.5;
+       let streak=noise(tissue*vec2f(72.,5.))-.5;
+       let fleck=noise(tissue*vec2f(258.,197.))-.5;
+       let lift=clamp(.21*paint.w,-.066,.056);
+       let cream=smoothstep(.05,.9,m.y+.12*wash+.068*streak);
+       let tint=petalTint(cream);
+       let blush=vec3f(.041,-.051,-.13)*(wash+.24*sin(28.*m.z));
+       albedo=(tint+blush+lift)*(1.+vec3f(.53,.78,.92)*detail+.075*streak+.079*fleck);
+       // Scattered amber bruising at exposed rims and a few grains near the throat.
+       let nick=noise(tissue*vec2f(24.,8.));
+       let fallen=m.z>1.3 && m.z<1.5;
+       let age=select(smoothstep(.56,.91,length(localXY))*select(1.,.16,m.z>1.5),1.38,fallen);
+       if(fallen){
+         albedo=mix(albedo,vec3f(.92,.78,.565),.49*(1.-cream));
+         albedo*=mix(vec3f(.76,.68,.49),vec3f(.91,.857,.793),cream)*(1.+.31*detail);
+         albedo*=1.-vec3f(.14,.23,.35)*smoothstep(.81,1.,m.y+.12*wash);
+       }
+       let worn=smoothstep(.953,1.,m.y+.016*fleck)*smoothstep(.61,.91,nick)*age;
+       let freckle=smoothstep(.82,.99,noise(tissue*vec2f(126.,93.)))*smoothstep(.68,.93,nick)*age;
+       albedo*=1.-vec3f(.32,.54,.63)*freckle;
+       albedo=mix(albedo,vec3f(.45,.205,.067),worn*.77);
+       if(m.y<.35 && hash(floor(tissue*390.))>.997){albedo=vec3f(.98,.43,.043);}
+       // Convert the height difference along the mesh to a world-space slope.
+       let de=correction[f.j].xy-correction[f.i].xy;
+       let df=correction[f.k].xy-correction[f.i].xy;
+       let me=readVertex(f.j*9u+6u)-readVertex(f.i*9u+6u);
+       let mf=readVertex(f.k*9u+6u)-readVertex(f.i*9u+6u);
+       let he=petalRelief(localXY+de,m+me,paint.z)-detail;
+       let hf=petalRelief(localXY+df,m+mf,paint.z)-detail;
+       let slope=(he*cross(f.f,n)+hf*cross(n,f.e))/max(length(cross(f.e,f.f)),.000003);
+       n=normalize(n-clamp(slope*.00182,vec3f(-.075),vec3f(.075))*sign(dot(n,face)));
+     }else if(leaf){
+       let side=abs(m.x);
+       let ribs=6.283185*(7.6*m.y-1.18*side+.51*side*side+.2*m.x);
+       let vein=pow(max(0.,cos(ribs)),12.)*side*(1.-side);
+       let pores=noise(m.xy*vec2f(215.,380.));
+       albedo=albedo*vec3f(.89,.84,1.14)+vec3f(.003,.007,.008);
+       albedo+=vec3f(.06,.08,.013)*vein;
+       let micro=vec3f(noise(m.xy*vec2f(22.,44.)),noise(m.yx*vec2f(36.,28.)),pores)-.5;
+       n=normalize(n+.112*micro);
+     }else if(m.z>=3.&&m.z<4.){albedo=vec3f(.98,.78,.43)*(.65+.4*albedo.r);}
+     else if(m.z>=4.&&m.z<5.){
+       let pollen=noise(m.xy*vec2f(61.,37.));
+       albedo=vec3f(1.04,.21+.33*albedo.g,.009)*(.69+.51*pollen);
+     }else if(m.z>6.&&m.z<7.){albedo=vec3f(.71,.32,.046)*(.5+.65*albedo.r);}
+     else if(m.z>=7.&&m.z<8.){albedo=vec3f(.83,.69,.24)*(.61+.32*albedo.r);}
+   }
+   if(petal){
+     if(frame.z==0. && petals.x!=4.){
+       let tone=clamp(albedo.r*.82+albedo.b*.36,.035,1.2);
+       albedo=tone*petalTint(smoothstep(.04,.93,m.y));
+       // The unfiltered studio key clips the carmine highlights sooner.
+       if(petals.x==3.){albedo*=vec3f(.75,.53,.63);}
+     }
+     if(petals.z>0.){
+       // Drying follows the fibres, starting along exposed rims.
+       let uv=m.xy+vec2f(73.1*m.z,0.);
+       let mottle=noise(uv*vec2f(9.,6.));
+       let grain=noise(uv*vec2f(86.,55.));
+       let age=petals.z*select(select(1.,.35,m.z>1.5),1.32,m.z>1.3 && m.z<1.5);
+       let exposed=m.y+.19*(mottle-.5)+.063*(grain-.5);
+       let dry=smoothstep(1.03-.22*age,1.12-.18*age,exposed);
+       let speck=smoothstep(.75,.94,grain)*smoothstep(.53,.84,mottle);
+       let faded=vec3f(.81,.64,.43)*(.52+.48*albedo.r);
+       albedo=mix(albedo,faded,age*(.1+.32*mottle));
+       albedo=mix(albedo,vec3f(.31,.112,.033)*(.35+grain),min(.94,age*(.74*dry+.81*speck)));
+     }
+     if(petals.y>0.){
+       // A thin crystal shell with a rounded lip. Trace both interfaces
+       // analytically so the sheet needs no coincident back-face mesh.
+       let uv0=readVertex(f.i*9u+6u).xy;
+       let du=readVertex(f.j*9u+6u).xy-uv0;
+       let dv=readVertex(f.k*9u+6u).xy-uv0;
+       let orientation=sign(du.x*dv.y-du.y*dv.x);
+       let U=normalize((f.e*dv.y-f.f*du.y)*orientation+vec3f(1e-12));
+       let V=normalize((f.f*du.x-f.e*dv.x)*orientation+vec3f(1e-12));
+       let edge=smoothstep(.922,1.,max(m.y,abs(m.x)));
+       let lip=U*sign(m.x)*smoothstep(.92,1.,abs(m.x))+V*smoothstep(.93,1.,m.y);
+       // Polished, gently convex faces taper into a rolled glass edge.
+       let bevel=U*(.065*m.x+.008*sin(21.*m.x+5.*m.y))+V*(.08*m.y-.04)+.51*lip;
+       let base=normalize(mix(select(smoothN,-smoothN,dot(smoothN,ng)<0.),n,.06));
+       let normal=normalize(base+bevel);
+       let cosI=clamp(-dot(normal,d),0.,1.);
+       let inside=refract(d,normal,1./glassIOR);
+       let exitN=normalize(base-.77*bevel);
+       let outside=refract(inside,exitN,glassIOR);
+       let tir=dot(outside,outside)<.1 || dot(outside,ng)>.0;
+       let front=fresnelGlass(1.,glassIOR,cosI);
+       let back=fresnelGlass(glassIOR,1.,-dot(exitN,outside));
+       let reflectedDir=reflect(d,normal);
+       let path=(1.-.49*edge)/max(.55,-dot(normal,inside));
+       let tint=clamp(albedo,vec3f(.012),vec3f(1.));
+       let thickness=.022*path;
+       let glass=pow(tint,vec3f(.21*path))*exp(-glassAbsorption*thickness);
+       let behind=reflect(inside,exitN);
+       let returnDir=refract(behind,-normal,glassIOR);
+       let second=normalize(select(reflectedDir,returnDir,dot(returnDir,returnDir)>.1));
+       let specular=front*glassReflection(pos,reflectedDir)
+         +(1.-front)*back*glass*glass*glassReflection(pos,second);
+       // Roll off intense window reflections without changing their hue.
+       let peak=max(specular.r,max(specular.g,specular.b));
+       result+=weight*specular/(1.+1.48*max(0.,peak-.15));
+       if(tir){return result;}
+       weight*=glass*(1.-front)*(1.-back);
+       o=pos+inside*thickness;
+       d=outside;
+       continue;
+     }
+   }
+   if(leaf && dot(face,d)>0.){
+     albedo=albedo*vec3f(1.22,1.15,1.18)+vec3f(.027,.05,.019);
+   }
+   bounce++;
+   // Extended daylight source, including light passing through a thin petal.
+   let area=disk();
+   var l=normalize(vec3f(.38,.67,.81)+.59*vec3f(area.x,.78*area.y,-.62*area.y));
+   var ray=vec3f(0.);
+   var direct=false;
+   if(frame.z>0.){
+     direct=chooseSun();
+     ray=select(windowSample()-pos,directRay(),direct);
+     l=normalize(ray);
+   }
+   let nl=dot(n,l);
+   let back=dot(ng,l)<0.;
+   let shadow=intersect(pos+select(ng,-ng,back)*.00013,l,false);
+   var visibility=vec3f(1);
+   if(shadow.distance<10.){
+     let blocker=vertices[faces[shadow.index].i*9u+8u];
+     visibility=select(vec3f(0),vec3f(.27,.035,.082),blocker<1.8);
+     if(blocker<1.8 && petals.y>0.){visibility=vec3f(.72);}
+     if(blocker>10.5){visibility=vec3f(.79);}
+   }
+   // Shorter light paths near the lip transmit more diffuse daylight.
+   let thin=smoothstep(.14,.94,m.y);
+   let transmission=select(vec3f(.32),mix(vec3f(.32,.09,.15),vec3f(.69,.33,.48),thin),petal);
+   let cosine=select(vec3f(max(nl,0.)),transmission*max(-nl,0.),back);
+   let nh=max(dot(n,normalize(l-d)),0.);
+   let gloss=select(.023*pow(nh,23.),.135*pow(nh,38.)*(.7+.55*noise(pos.xy*112.)),leaf);
+   let sheen=select(gloss,.14*gloss,m.z>=8. && m.z<9.);
+   if(frame.z>0.){
+     let rim=pow(1.-clamp(dot(n,-d),0.,1.),3.);
+     let light=select(windowIrradiance(ray)/.66,sunColor(pos)/.34,direct);
+     var sun=vec3f(1.);
+     if(shadow.distance<min(10.,length(ray))){
+       let blocker=vertices[faces[shadow.index].i*9u+8u];
+       sun=select(vec3f(.015),select(vec3f(.135,.089,.043),vec3f(.72),petals.y>0.),blocker<1.8);
+     }
+     let facing=max(nl,0.);
+     var scatter=albedo*facing;
+     if(petal){
+       scatter+=vec3f(.71,.69,.62)*max(-nl,0.)*(.24+.76*thin)*albedo;
+       scatter+=.03*rim;
+     }else if(leaf){
+       let transmittance=vec3f(.54,.66,.102)*sqrt(albedo)*max(-nl,0.);
+       scatter+=transmittance*(.8+.27*noise(m.xy*54.));
+     }
+     let ambient=vec3f(.026,.021,.018)*albedo;
+     // Fresnel-weighted waxy cuticle reflecting the sky and broad window.
+     var wax=vec3f(0);
+     if(leaf){
+       let reflectance=.028+.59*rim;
+       let reflection=reflect(d,n);
+       wax=reflectance*windowReflection(pos,reflection)*.23;
+       wax+=sun*reflectance*vec3f(1.,.92,.74)*pow(nh,55.)*light*2.;
+     }
+     result+=weight*(ambient+wax+sun*light*(scatter+select(sheen,0.,leaf)));
+   }else{
+   result+=weight*(visibility*(cosine*albedo+sheen)*1.07+select(.044,.168,m.z>=3.&&m.z<8.)*albedo);
+   }
+   // Cosine-weighted diffuse continuation, including pink interreflection.
+   let r=disk();
+   let tangent=normalize(cross(n,select(vec3f(0,1,0),vec3f(1,0,0),abs(n.y)>.95)));
+   d=tangent*r.x+cross(n,tangent)*r.y+n*sqrt(max(0.,1.-dot(r,r)));
+   weight*=min(albedo,vec3f(.91))*.82;
+   o=pos+ng*.00013;
+ }
+ return result;
+}
+@compute @workgroup_size(8,8)
+fn trace(@builtin(global_invocation_id) id:vec3u){
+ if(any(id.xy>=vec2u(cam.xy))){return;}
+ let index=id.y*u32(cam.x)+id.x;
+ lightPhase=fract(cam.w*.381966+hash(vec2f(id.xy)));
+ seed=index*1999993u+u32(cam.w)*3644798167u;
+ let p=(vec2f(id.xy)+vec2f(random(),random())-.5*cam.xy)*vec2f(1,-1)/cam.z;
+ let aperture=select(select(.0022,.0014,cam.z>min(cam.x,cam.y)),select(.0072,.0016,cam.z>min(cam.x,cam.y)),frame.z>0.)*disk();
+ let distance=select(4.,6.4,frame.z>0.);
+ let o=vec3f(p+aperture*(distance-.22),distance);
+ let pivot=vec3f(frame.xy,.0);
+ let sample=vec4f(radiance(pivot+rotate(o),rotate(normalize(vec3f(-aperture,-1.)))),1.);
+ accumulation[index]+=sample;
+}
+@fragment fn display(@builtin(position) pixel:vec4f)->@location(0) vec4f{
+ let index=u32(pixel.y)*u32(cam.x)+u32(pixel.x);
+ let sum=image[index];
+ var value=max(sum.rgb/sum.a,vec3f(0));
+ if(frame.z>0.){
+   let corner=pixel.xy/cam.xy-.5;
+   value*=1.-.51*dot(corner,corner);
+   let excess=max(value-.61,vec3f(0));
+   value=min(value,vec3f(.61))+.399*(1.-exp(-excess*2.48));
+ }
+ let rgb=pow(value,vec3f(1./2.2));
+ return vec4f(rgb,1.);
+}
