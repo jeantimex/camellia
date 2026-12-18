@@ -12,7 +12,7 @@ Each bloom has eight outer petals and five inner petals. In [petals.ts](src/peta
 
 [model.ts](src/model.ts) samples each petal on a 94 × 44 grid of cells. Two triangles per cell give 8,272 triangles per petal and 107,536 for the 13 petals of one bloom. Finite differences on the deformed surface produce the shading normals. The stamens use tapered tubes along cubic curves, paired anther lobes and individual pollen grains.
 
-[garden.ts](src/garden.ts) places rotated, scaled copies of the flower along the branch. Four fallen petals reuse the same contours, with a broad contact patch and raised edges. The interactive diagram in [guide.ts](src/guide.ts) projects the same petal function into SVG.
+[arrangement.ts](src/arrangement.ts) places rotated, scaled copies of the flower along the branch. Four fallen petals reuse the same contours, with a broad contact patch and raised edges. The interactive diagram in [guide.ts](src/guide.ts) projects the same petal function into SVG.
 
 ## Surface detail
 

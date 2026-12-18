@@ -1,5 +1,5 @@
 import { petalColors } from "./petalColors";
-import { garden, petalGrid } from "./garden";
+import { buildArrangement, petalGrid } from "./arrangement";
 import { bottle } from "./sprig";
 import { petalPoint } from "./petals";
 
@@ -452,7 +452,7 @@ export function model(fit: { radius: number[]; pigment: number[] }) {
     fit.pigment,
   );
 
-  const localCoords = garden(
+  const localCoords = buildArrangement(
     sheet,
     vertices,
     indices,

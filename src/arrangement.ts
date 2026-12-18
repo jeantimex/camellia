@@ -15,7 +15,7 @@ const { PI, sin, cos, abs } = Math;
 
 export const petalGrid = { nx: 94, ny: 44 };
 
-export function garden(
+export function buildArrangement(
   sheet: Sheet,
   vertices: number[],
   indices: number[],
