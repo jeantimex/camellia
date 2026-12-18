@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" href="data:," />
     <title>Camellia japonica</title>
-    <script type="module" crossorigin src="/camellia/assets/index-BM8HC8oD.js"></script>
-    <link rel="stylesheet" crossorigin href="/camellia/assets/index-P9Cojb2K.css">
+    <script type="module" crossorigin src="/camellia/assets/index-By0HP9nS.js"></script>
+    <link rel="stylesheet" crossorigin href="/camellia/assets/index-BYgoAKeJ.css">
   </head>
   <body>
     <main>
@@ -67,6 +67,136 @@
           <path d="M2 9 7 3h10l5 6-10 12zM2 9h20M12 3 8 9l4 12 4-12z" />
         </svg>
       </button>
-    </nav>
+      <button
+        id="info"
+        aria-label="How the scene is rendered"
+        aria-haspopup="dialog"
+        aria-controls="guide"
+      >
+        <svg
+          width="19"
+          height="19"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M11 11h1v6m-1.5 0h3" />
+          <circle cx="12" cy="7.5" r=".55" fill="currentColor" />
+        </svg>
+      </button>
+    </nav>
+    <dialog id="guide" aria-labelledby="guide-title">
+      <header>
+        <span>Camellia japonica</span>
+        <form method="dialog">
+          <button autofocus aria-label="Close rendering guide">
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 20 20"
+              stroke="currentColor"
+              stroke-width="1.6"
+              aria-hidden="true"
+            >
+              <path d="m4 4 12 12M16 4 4 16" />
+            </svg>
+          </button>
+        </form>
+      </header>
+      <article>
+        <h1 id="guide-title">Inside the bloom</h1>
+        <p>
+          Look at the thin shadow where one petal overlaps the next. As you turn
+          the vase, the shadow stays on the lower petal while the bright rim
+          moves across it. The two surfaces have separate shapes, textures and
+          paths to the window.
+        </p>
+        <figure>
+          <svg
+            id="layers"
+            viewBox="0 0 320 202"
+            role="img"
+            aria-label="Petal outlines sampled from the flower model"
+          ></svg>
+          <label for="count">Petal layers <output for="count"></output></label>
+          <input id="count" type="range" min="1" max="13" value="13" />
+          <figcaption>
+            Slide back to eight petals to see the outer cup. Add the inner five
+            one at a time.
+          </figcaption>
+        </figure>
+        <h2>From an outline to a cup</h2>
+        <p>
+          Each petal starts with a point at the base and a curve through
+          landmarks along the rim. The model samples 94 intervals across the
+          curve and 44 from root to rim. Splitting each cell into two triangles
+          gives one petal 8,272 faces.
+        </p>
+        <p>
+          The outer eight rise from a rounded base and curl back slightly at the
+          lip. The inner five share a narrow throat before they spread apart.
+          That shared profile keeps the centre full when viewed from the side.
+          Small changes in lift, folds and edge wear break up the outline.
+        </p>
+        <h2>Veins that follow the folds</h2>
+        <p>
+          A front view can hide part of one petal behind another. Copying the
+          visible colour straight onto the hidden part would leave a second
+          outline when the flower turns. The model checks which petal owns each
+          sample and gives less weight to samples near a seam.
+        </p>
+        <p>
+          The shader blends the measured vein pattern with fibres in each
+          petal’s own coordinates. It compares heights along two edges of a
+          triangle to tilt the surface normal. Tiny ridges then catch the window
+          light without adding more triangles.
+        </p>
+        <h2>Filaments, anthers and pollen</h2>
+        <p>
+          At the centre, tapered tubes follow curved paths from a folded base.
+          Each filament ends in a pair of ridged pollen sacs. To place loose
+          pollen, the model searches the triangles beneath each grain and seats
+          it at the closest matching depth.
+        </p>
+        <h2>How light crosses a petal</h2>
+        <p>
+          For each camera ray, the GPU finds the closest triangle and traces a
+          second ray towards a sampled point on the window or the sun. An
+          intervening petal filters the light. On a backlit petal the shader
+          lets more light through near the rim than at the thicker base. This
+          approximates translucency.
+        </p>
+        <p>
+          The hourglass adds fading, spots and dry edges. The four fallen petals
+          use the same outlines as the blooms, with flatter centres where they
+          touch the wood. Their exposed rims show stronger wear.
+        </p>
+        <h2>Glass and water</h2>
+        <p>
+          The diamond switches the petals to thin glass. The shader estimates a
+          second surface behind each curved face, bends the ray at both
+          boundaries and reflects more light at grazing angles. The petals and
+          vase share a refractive index of 1.515.
+        </p>
+        <p>
+          The vase has separate air, glass and water boundaries. A second pass
+          sends rays from the sun through the vessel and counts where they reach
+          the tabletop. Concentrated rays form the bright streaks beside the
+          shadow.
+        </p>
+        <h2>Why the image settles</h2>
+        <p>
+          During a drag, WebGPU renders a smaller preview with three samples per
+          pixel. When you stop, it accumulates 192 samples per pixel. Each
+          sample takes a slightly different path through the lens and scene.
+          Averaging them smooths the shadows and out-of-focus edges.
+        </p>
+        <button id="inspect">Inspect the flower at 4×</button>
+      </article>
+    </dialog>
   </body>
 </html>
