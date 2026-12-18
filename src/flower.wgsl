@@ -203,6 +203,12 @@ const windowHalf = vec2f(3.8, 2.56);
 const sunDir = vec3f(-.452, 1., -.51);
 const sunlight = vec3f(1.58, 1.18, .78);
 
+// Raise the broad window and reflected light together. Keep the direct
+// sun unchanged so the vase's cached caustics remain valid.
+fn daylight() -> f32 {
+  return 1. + .68 * petals.w;
+}
+
 fn shafts(p: vec3f) -> f32 {
   let pane = p.xz + (2.8 - p.y) * sunDir.xz;
   let x = pane.x + .21 * pane.y + 2.16;
@@ -250,9 +256,9 @@ fn windowReflection(o: vec3f, d: vec3f) -> vec3f {
       smoothstep(-.46, .66, d.y),
     );
   return
-    room + (vec3f(3.3, 3.48, 3.71) * pane + 1.38 * sheer)
+    daylight() * (room + (vec3f(3.3, 3.48, 3.71) * pane + 1.38 * sheer)
       * rail
-      * smoothstep(.02, .2, -d.x);
+      * smoothstep(.02, .2, -d.x));
 }
 
 // A softly focused plaster wall, with daylight diffused by a linen curtain.
@@ -269,7 +275,7 @@ fn roomWall(p: vec2f) -> vec3f {
       vec3f(.019, .025, .032),
       vec3f(.134, .151, .158),
       spill,
-    ) + sunlight * (.17 * wash * spill)) * plaster;
+    ) * daylight() + sunlight * (.17 * wash * spill)) * plaster;
   let x = p.x + .025 * p.y + .042 * noise(p * .72);
   let folds =
     .62
@@ -279,14 +285,16 @@ fn roomWall(p: vec2f) -> vec3f {
   let linen =
     vec3f(.72, .714, .66) * folds * (.66 + .3 * smoothstep(-4., 1., p.y));
 
-  return mix(linen, wall, smoothstep(-3.75, -3.28, x));
+  return mix(linen * daylight(), wall, smoothstep(-3.75, -3.28, x));
 }
 
 // Projected solid angle of the window, with diffuse bounce from warm walls.
 fn windowIrradiance(ray: vec3f) -> vec3f {
   let r2 = dot(ray, ray);
   return
-    vec3f(.84, .94, 1.06) * clamp(-ray.x * 42. / (r2 * sqrt(r2)), 0., 1.28);
+    daylight()
+      * vec3f(.84, .94, 1.06)
+      * clamp(-ray.x * 42. / (r2 * sqrt(r2)), 0., 1.28);
 }
 
 // Stratify light selection over the accumulated samples independently per pixel.
@@ -462,8 +470,9 @@ fn tabletop(pos: vec3f) -> vec3f {
   let oak = vec3f(.43, .244, .123) * grain;
   let light = select(windowIrradiance(ray) / .66, sunColor(pos) / .34, direct);
   let focused = causticLight(pos) * normalize(sunDir).y * sunlight;
-  let diffuse = vec3f(.099, .088, .085) + light * l.y * lit + focused;
-  let polish = .038 * exp(-.21 * abs(q.x + 2.)) * lit;
+  let diffuse =
+    daylight() * vec3f(.099, .088, .085) + light * l.y * lit + focused;
+  let polish = daylight() * .038 * exp(-.21 * abs(q.x + 2.)) * lit;
 
   // Cosine-weighted room light reaches under a raised rim from many angles.
   // Bias the sun samples toward the shaft to approximate diffusion through
@@ -514,10 +523,10 @@ fn petalRelief(xy: vec2f, m: vec3f, confidence: f32) -> f32 {
 fn petalTint(t: f32) -> vec3f {
   switch u32(petals.x) {
     case 0u: {
-      return mix(vec3f(1.08, .425, .73), vec3f(1.04, .83, 1.13), t);
+      return mix(vec3f(1.05, .61, .84), vec3f(1., .90, 1.14), t);
     }
     case 1u: {
-      return mix(vec3f(1.04, .68, .075), vec3f(.98, 1., .57), t);
+      return mix(vec3f(1.02, .78, .32), vec3f(.97, 1., .78), t);
     }
     case 2u: {
       return mix(vec3f(.98, .87, .85), vec3f(.91, 1., 1.14), t);
@@ -942,7 +951,7 @@ fn radiance(origin: vec3f, dir: vec3f) -> vec3f {
         sun * reflectance * vec3f(1., .92, .74) * pow(nh, 55.) * light * 2.;
     }
     result +=
-      weight * (ambient
+      weight * (ambient * daylight()
         + wax
         + sun * light * (scatter + select(sheen, 0., leaf)));
 

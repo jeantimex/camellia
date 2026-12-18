@@ -131,9 +131,17 @@ canvas:active {
   background: #edf8ffab;
 }
 
-@media (max-width: 360px) {
+#daylight[aria-pressed="true"] svg {
+  color: #56390b;
+  background: #ffedb9;
+}
+
+@media (max-width: 390px) {
   .palette {
-    --size: 11.6vw;
+    --size: calc((100vw - 48px) / 8);
+  }
+  .palette svg {
+    padding: min(8px, 2vw);
   }
 }
 

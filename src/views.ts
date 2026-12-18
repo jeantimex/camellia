@@ -7,21 +7,29 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
+// These IDs match petalTint in WGSL, independent of the swatch order.
 const colors = ["Pink", "Yellow", "White", "Red"];
 const swatches = document.querySelectorAll<HTMLButtonElement>("[data-hue]");
 const age = document.querySelector<HTMLButtonElement>("#age")!;
 
 let hue = colors.indexOf("White");
 const crystal = document.querySelector<HTMLButtonElement>("#crystal")!;
+const daylight = document.querySelector<HTMLButtonElement>("#daylight")!;
+let extraLight = daylight.getAttribute("aria-pressed") === "true";
 let crystalline = false;
 const aging = colors.map(() => false);
 
-// This is the four-float layout of the petals uniform in flower.wgsl. The glass
-// toggle is shared across hues. Each hue remembers whether its half-strength
-// aging treatment was enabled.
+// Match the petals uniform in flower.wgsl. Glass and daylight apply to all
+// hues, while each hue remembers its own half-strength aging treatment.
 export function appearance() {
-  return [hue, Number(crystalline), aging[hue] ? 0.5 : 0, 0];
+  return [hue, Number(crystalline), aging[hue] ? 0.5 : 0, Number(extraLight)];
 }
+
+daylight.onclick = () => {
+  extraLight = !extraLight;
+  daylight.setAttribute("aria-pressed", String(extraLight));
+  window.dispatchEvent(new Event("appearance"));
+};
 
 function syncPalette() {
   const name = colors[hue];
@@ -40,9 +48,12 @@ function syncPalette() {
     );
 }
 
-swatches.forEach((button, i) => {
+swatches.forEach((button) => {
+  const colorId = colors.indexOf(button.dataset.hue!);
+  if (colorId < 0)
+    throw new Error(`Unknown petal color: ${button.dataset.hue}`);
   button.addEventListener("click", () => {
-    hue = i;
+    hue = colorId;
     syncPalette();
     window.dispatchEvent(new Event("appearance"));
   });
